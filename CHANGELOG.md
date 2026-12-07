@@ -6,6 +6,8 @@ are taken from its section here.
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-07
+
 ### Fixed
 - Published ports could stop answering on `localhost`, all at once, and stay dead: every
   connection hung until it timed out. DockZ relayed them to the VM's IP through the Mac's
@@ -168,7 +170,8 @@ Initial version, build from source only: the real `dockerd` in an Alpine VM on
 Virtualization.framework, Docker Desktop–style dashboard, Multipass-style Linux machines with
 k3s/k8s templates, automatic port forwarding, VM snapshots, Rosetta, Docker CLI on demand.
 
-[Unreleased]: https://github.com/nextage-soft/dockz/compare/v0.2.5...HEAD
+[Unreleased]: https://github.com/nextage-soft/dockz/compare/v0.2.6...HEAD
+[0.2.6]: https://github.com/nextage-soft/dockz/releases/tag/v0.2.6
 [0.2.5]: https://github.com/nextage-soft/dockz/releases/tag/v0.2.5
 [0.2.4]: https://github.com/nextage-soft/dockz/releases/tag/v0.2.4
 [0.2.3]: https://github.com/nextage-soft/dockz/releases/tag/v0.2.3
