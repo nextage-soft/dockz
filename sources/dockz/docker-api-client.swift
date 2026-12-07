@@ -19,9 +19,15 @@ final class DockerAPIClient {
         }
     }
 
+    /// One published port: where the Mac listens, and the address inside the
+    /// guest that the port is actually bound to (what the relay must dial).
+    struct PortBinding: Equatable {
+        let listenAddress: String
+        let guestAddress: String
+    }
+
     /// Published host ports of all running containers, split by protocol.
-    /// Published ports mapped to the host address they should listen on.
-    typealias PortBindings = [UInt16: String]
+    typealias PortBindings = [UInt16: PortBinding]
 
     func listPublishedPorts(completion: @escaping (_ tcp: PortBindings, _ udp: PortBindings) -> Void) {
         get("/containers/json") { result in
@@ -38,7 +44,8 @@ final class DockerAPIClient {
     /// Mirrors docker's own semantics: `-p 8080:80` publishes on every
     /// interface (0.0.0.0), `-p 127.0.0.1:8080:80` on loopback only. Docker
     /// lists the same port once per address family ("0.0.0.0" and "::"); any
-    /// wildcard entry wins over a loopback one for the same port.
+    /// wildcard entry wins over a loopback one for the same port. On the guest
+    /// side, IPv4 loopback wins: it answers for every IPv4 wildcard publish.
     static func publishedPortBindings(_ containers: [[String: Any]]) -> (tcp: PortBindings, udp: PortBindings) {
         var tcp: PortBindings = [:]
         var udp: PortBindings = [:]
@@ -46,10 +53,14 @@ final class DockerAPIClient {
             for entry in container["Ports"] as? [[String: Any]] ?? [] {
                 guard let publicPort = entry["PublicPort"] as? Int,
                       let port = UInt16(exactly: publicPort) else { continue }
-                let address = listenAddress(forDockerHostIP: entry["IP"] as? String ?? "")
+                let hostIP = entry["IP"] as? String ?? ""
                 let isUDP = (entry["Type"] as? String) == "udp"
                 let existing = isUDP ? udp[port] : tcp[port]
-                let chosen = existing == wildcardAddress ? wildcardAddress : address
+                let listen = existing?.listenAddress == wildcardAddress ? wildcardAddress : listenAddress(forDockerHostIP: hostIP)
+                let candidate = guestDialAddress(forDockerHostIP: hostIP)
+                let guest = existing?.guestAddress == loopbackAddress ? loopbackAddress
+                    : (candidate == loopbackAddress ? candidate : existing?.guestAddress ?? candidate)
+                let chosen = PortBinding(listenAddress: listen, guestAddress: guest)
                 if isUDP { udp[port] = chosen } else { tcp[port] = chosen }
             }
         }
@@ -66,6 +77,17 @@ final class DockerAPIClient {
         switch ip {
         case "127.0.0.1", "::1": return loopbackAddress
         default: return wildcardAddress
+        }
+    }
+
+    /// Where, inside the guest, a connection to this publish must go. A
+    /// wildcard publish answers on the guest's loopback of its family. A
+    /// specific address (e.g. `-p 192.168.64.5:8080:80`) only on itself.
+    static func guestDialAddress(forDockerHostIP ip: String) -> String {
+        switch ip {
+        case "", "0.0.0.0", "127.0.0.1": return loopbackAddress
+        case "::", "::1": return "::1"
+        default: return ip
         }
     }
 

@@ -38,6 +38,9 @@ enum TestRunner {
         robustness()
         diskLimit()
         guestSync()
+        portForward()
+        guestShell()
+        kubectlForward()
         guestClock()
         chunkReader()
 
@@ -374,9 +377,9 @@ enum TestRunner {
             ]],
         ]
         let bindings = DockerAPIClient.publishedPortBindings(containers)
-        expectEqual(bindings.tcp[8080], "0.0.0.0", "port: -p 8080:80 listens on all interfaces")
-        expectEqual(bindings.tcp[5432], "127.0.0.1", "port: -p 127.0.0.1:… stays loopback")
-        expectEqual(bindings.udp[5353], "0.0.0.0", "port: udp wildcard")
+        expectEqual(bindings.tcp[8080]?.listenAddress, "0.0.0.0", "port: -p 8080:80 listens on all interfaces")
+        expectEqual(bindings.tcp[5432]?.listenAddress, "127.0.0.1", "port: -p 127.0.0.1:… stays loopback")
+        expectEqual(bindings.udp[5353]?.listenAddress, "0.0.0.0", "port: udp wildcard")
         expectEqual(bindings.tcp.count, 2, "port: unpublished (no PublicPort) ignored")
 
         // Loopback listed first must not shadow a later wildcard entry.
@@ -384,8 +387,18 @@ enum TestRunner {
             ["IP": "127.0.0.1", "PublicPort": 3000, "Type": "tcp"],
             ["IP": "0.0.0.0", "PublicPort": 3000, "Type": "tcp"],
         ]]])
-        expectEqual(mixed.tcp[3000], "0.0.0.0", "port: wildcard wins over loopback")
+        expectEqual(mixed.tcp[3000]?.listenAddress, "0.0.0.0", "port: wildcard wins over loopback")
         expectEqual(DockerAPIClient.listenAddress(forDockerHostIP: "::1"), "127.0.0.1", "port: ipv6 loopback")
+
+        // The relay dials what the port is bound to inside the guest.
+        expectEqual(bindings.tcp[8080]?.guestAddress, "127.0.0.1", "port: wildcard publish dialed on guest loopback")
+        let specific = DockerAPIClient.publishedPortBindings([["Ports": [
+            ["IP": "192.168.64.5", "PublicPort": 8081, "Type": "tcp"],
+            ["IP": "::", "PublicPort": 8082, "Type": "tcp"],
+        ]]])
+        expectEqual(specific.tcp[8081], .init(listenAddress: "0.0.0.0", guestAddress: "192.168.64.5"),
+                    "port: specific guest address dialed as published")
+        expectEqual(specific.tcp[8082]?.guestAddress, "::1", "port: ipv6-only publish dialed on ipv6 loopback")
     }
 
     /// VM time zone: host TZif is reused, unknown ids are rejected before any

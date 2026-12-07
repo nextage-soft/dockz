@@ -124,13 +124,7 @@ enum MachineCLI {
 
                 let ssh = Process()
                 ssh.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-                ssh.arguments = [
-                    "-i", MachineSSHKey.privateKeyURL.path,
-                    "-o", "StrictHostKeyChecking=no",
-                    "-o", "UserKnownHostsFile=/dev/null",
-                    "-o", "ConnectTimeout=10",
-                    "root@\(ip)", "uname -a && echo SSH-WORKS",
-                ]
+                ssh.arguments = MachineSSHKey.sshArguments(ip: ip, remoteCommand: ["uname -a && echo SSH-WORKS"])
                 let output = Pipe()
                 ssh.standardOutput = output
                 ssh.standardError = FileHandle.nullDevice

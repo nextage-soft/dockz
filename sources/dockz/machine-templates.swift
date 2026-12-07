@@ -215,6 +215,8 @@ struct MachineMeta: Codable {
     var k3sToken: String?
     var k8sJoinCommand: String?
     var provisioned: Bool = false
+    /// 127.0.0.1 port of the kubectl forward of a master (see MachineAPIForwarder).
+    var apiForwardPort: UInt16?
     var distroID: String = "alpine-3.22"
 
     var isCloudImage: Bool {

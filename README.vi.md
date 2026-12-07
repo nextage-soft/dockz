@@ -266,9 +266,15 @@ dữ liệu, và — trong mục **Advanced** — file `daemon.json` của engin
   - `docker.sock` — mỗi kết nối từ client được bắc cầu qua vsock cổng 2375 tới
     unix socket của `dockerd` trong guest.
   - Port forwarding — đăng ký lắng nghe API `/events` của Docker, liệt kê các cổng
-    TCP/UDP được publish, và phản chiếu chúng lên `localhost`, chuyển tiếp tới IP của guest.
+    TCP/UDP được publish, và phản chiếu chúng lên `localhost`. TCP đi qua vsock 2379,
+    nên vẫn chạy khi VPN hoặc việc đổi mạng xoá mất route từ Mac tới mạng của VM. UDP đi
+    tới IP của guest (hoặc địa chỉ guest mà cổng được publish lên), gắn cứng vào interface
+    bridge của VM vì cùng lý do đó. Cổng UDP chỉ publish trên loopback của guest thì không
+    truy cập được.
   - Machines — ISO seed cloud-init (NoCloud) cho cloud image; clone APFS để
-    tạo tức thì; đọc DHCP lease để lấy IP của machine.
+    tạo tức thì; đọc DHCP lease để lấy IP của machine. ssh của DockZ vào machine cũng gắn
+    vào interface của VM, và kubeconfig của master trỏ tới một cổng `127.0.0.1` được
+    chuyển tiếp tới API server của nó.
   - Khởi tạo lần đầu — một **VM builder netboot** Alpine dùng một lần rồi bỏ, được điều khiển qua
     serial console của nó bằng một expect engine nhỏ (`serial-expect.swift`),
     sẽ phân vùng và dựng `disk.img` từ đầu; script dựng máy phát ra
@@ -281,7 +287,8 @@ dữ liệu, và — trong mục **Advanced** — file `daemon.json` của engin
   - Kernel `linux-virt`, grub arm64-efi (standalone, `--removable`), OpenRC,
     `dockerd` + plugin compose.
   - Các agent chỉ là `socat`: vsock 2375 → `/var/run/docker.sock`, 2376 → báo
-    IP của `eth0`, 2377 → poweroff nhẹ nhàng (graceful), 2378 → debug shell.
+    IP của `eth0`, 2377 → poweroff nhẹ nhàng (graceful), 2378 → debug shell, 2379 →
+    các cổng TCP được publish.
   - Lần boot đầu tiên mở rộng phân vùng root để lấp đầy ổ đĩa (sparse).
   - Đăng ký binfmt cho Rosetta khi host chia sẻ tag `rosetta`.
 

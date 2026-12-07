@@ -6,6 +6,31 @@ are taken from its section here.
 
 ## [Unreleased]
 
+### Fixed
+- Published ports could stop answering on `localhost`, all at once, and stay dead: every
+  connection hung until it timed out. DockZ relayed them to the VM's IP through the Mac's
+  routing table, and VPN clients or network changes can delete the Mac's route to the VM
+  network. TCP ports now go to the guest over vsock (a new agent on port 2379, which reaches
+  existing VMs at their next start), so they no longer depend on that route or on the VM's
+  IP. UDP ports still use the VM's IP, but pinned to the VM's network interface, which keeps
+  working without the route. A port DockZ cannot listen on (another app holds it) is now
+  noted in host.log, and a changed VM IP is picked up within seconds instead of never.
+- The terminal, provisioning and kubeconfig fetch of Linux machines hung the same way when
+  the Mac's route to the VM network was gone. DockZ's ssh to a machine now connects through
+  the VM's network interface directly, so it keeps working without that route. `kubectl` on
+  the Mac did too: a cluster master's kubeconfig named the machine's IP. It now points at a
+  `127.0.0.1` port that DockZ forwards to the machine's API server over that interface (with
+  `tls-server-name: kubernetes`, so TLS still verifies). Existing kubeconfigs are rewritten at
+  the machine's next start, and the port stays the same across restarts. The kubeconfig
+  (cluster-admin credentials) is now readable by your user only.
+- A published port whose binding changed (e.g. `-p 8080:80` to `-p 192.168.64.5:8080:80`)
+  was down for up to 10 s: DockZ bound the new listener before the old one had released the
+  port. UDP ports published on a specific guest address now go to that address.
+- When DockZ updated its files inside an existing VM, the update never reported back and a
+  shell session (with a DockZ thread) stayed open until the VM shut down. The delayed service
+  restart kept the session's socket, and DockZ waited for the socket to close. Commands DockZ
+  runs in a guest now finish when their output ends or after 30 s, whatever they leave running.
+
 ## [0.2.5] - 2026-10-12
 
 ### Fixed

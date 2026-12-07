@@ -266,9 +266,15 @@ folder, and — under **Advanced** — the engine's `daemon.json`.
   - `docker.sock` — each client connection is bridged over vsock port 2375 to
     `dockerd`'s unix socket in the guest.
   - Port forwarding — subscribes to the Docker `/events` API, lists published
-    TCP/UDP ports, and mirrors them on `localhost`, relaying to the guest IP.
+    TCP/UDP ports, and mirrors them on `localhost`. TCP is relayed over vsock
+    2379, so it keeps working when a VPN or a network change removes the Mac's
+    route to the VM network. UDP goes to the guest IP (or the guest address the
+    port is published on), pinned to the VM's bridge interface for the same
+    reason. A UDP port published only on the guest's loopback can't be reached.
   - Machines — cloud-init (NoCloud) seed ISOs for cloud images; APFS clone for
-    instant creation; DHCP-lease parsing for machine IPs.
+    instant creation; DHCP-lease parsing for machine IPs. DockZ's ssh to a
+    machine is pinned to the VM interface too, and a cluster master's
+    kubeconfig points at a `127.0.0.1` port forwarded to its API server.
   - First-run bootstrap — a throwaway Alpine **netboot builder VM**, driven over
     its serial console by a tiny expect engine (`serial-expect.swift`),
     partitions and provisions `disk.img` from scratch; the provision script
@@ -281,7 +287,8 @@ folder, and — under **Advanced** — the engine's `daemon.json`.
   - `linux-virt` kernel, grub arm64-efi (standalone, `--removable`), OpenRC,
     `dockerd` + compose plugin.
   - Agents are just `socat`: vsock 2375 → `/var/run/docker.sock`, 2376 → report
-    `eth0` IP, 2377 → graceful poweroff, 2378 → debug shell.
+    `eth0` IP, 2377 → graceful poweroff, 2378 → debug shell, 2379 → published
+    TCP ports.
   - First boot grows the root partition to fill the (sparse) disk.
   - Rosetta binfmt registration when the host shares the `rosetta` tag.
 

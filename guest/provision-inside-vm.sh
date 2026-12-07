@@ -64,9 +64,8 @@ cp /etc/apk/repositories /mnt/etc/apk/repositories
 # --- Dockz configuration (same rootfs/ files as the docker-based build) ---
 step 5 "applying DockZ configuration"
 cp -R /w/rootfs/. /mnt/
-chmod +x /mnt/etc/init.d/dockz-agent /mnt/etc/init.d/dockz-resize \
-    /mnt/etc/init.d/rosetta-binfmt /mnt/usr/local/bin/dockz-print-ip \
-    /mnt/usr/local/bin/dockz-poweroff
+# Same directories GuestRootfsSync treats as executable (see the Dockerfile).
+chmod +x /mnt/etc/init.d/* /mnt/usr/local/bin/*
 sed -i "s|@SHARE_PATH@|${SHARE_PATH}|g" /mnt/etc/fstab
 mkdir -p "/mnt${SHARE_PATH}" /mnt/media/rosetta
 echo dockz > /mnt/etc/hostname
