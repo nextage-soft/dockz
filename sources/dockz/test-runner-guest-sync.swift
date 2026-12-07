@@ -10,13 +10,23 @@ extension TestRunner {
         }
         let rootfs = guest.appendingPathComponent("rootfs", isDirectory: true)
 
-        // Every socat relay keeps the other direction open after a
+        // Every stream relay keeps the other direction open after a
         // half-close (socat's default -t 0.5 dropped late `docker run` output).
+        // The request/response debug shell must not: the host closes it after
+        // the end marker, and a long half-close held the session open for as
+        // long as anything a script left running kept its socket.
         if let agent = try? String(contentsOf: rootfs.appendingPathComponent("etc/init.d/dockz-agent"), encoding: .utf8) {
-            let relays = agent.split(separator: "\n").filter { $0.contains("/usr/bin/socat") }
-            expect(!relays.isEmpty, "socat relays: found in dockz-agent")
-            for relay in relays {
-                expect(relay.contains("$RELAY_OPTS"), "socat relays: \(relay.trimmingCharacters(in: .whitespaces)) sets the timeout")
+            let lines = agent.split(separator: "\n").map(String.init)
+            let starts = lines.indices.filter { lines[$0].contains("start-stop-daemon --start") }
+            expect(starts.count >= 5, "socat relays: found in dockz-agent")
+            for start in starts {
+                // One service: its start-stop-daemon line through the listen address.
+                let block = lines[start..<min(start + 4, lines.count)].joined(separator: " ")
+                let port = block.components(separatedBy: "VSOCK-LISTEN:").last?.prefix(4) ?? "?"
+                let isShell = port == "\(GuestShellRunner.shellVsockPort)"
+                expect(block.contains("$RELAY_OPTS") != isShell,
+                       isShell ? "socat relays: debug shell \(port) keeps socat's default half-close"
+                               : "socat relays: \(port) keeps the other direction open")
             }
             expect(agent.contains("RELAY_OPTS=\"-t "), "socat relays: timeout defined")
         } else {

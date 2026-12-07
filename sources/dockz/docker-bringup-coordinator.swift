@@ -10,7 +10,7 @@ final class DockerBringupCoordinator {
     private var bridge: DockerSocketBridge?
     private var debugShellBridge: DockerSocketBridge?
     private var api: DockerAPIClient?
-    private let forwarder = PortForwarder()
+    private let forwarder: PortForwarder
     private var pingTimer: Timer?
     private var reconcileTimer: Timer?
     private var reconcileDebounce: Timer?
@@ -27,6 +27,7 @@ final class DockerBringupCoordinator {
     init(vm: VMController, paths: DockzPaths) {
         self.vm = vm
         self.paths = paths
+        forwarder = PortForwarder(connectVsock: vm.vsockConnector())
     }
 
     func start() {
@@ -101,7 +102,10 @@ final class DockerBringupCoordinator {
         resolveGuestIP(attempt: 0)
         startEventStream()
         reconcileTimer = Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.reconcilePorts() }
+            Task { @MainActor in
+                self?.reconcilePorts()
+                self?.refreshGuestIP()
+            }
         }
         reconcilePorts()
         onUpdate?()
@@ -120,6 +124,22 @@ final class DockerBringupCoordinator {
                         self.resolveGuestIP(attempt: attempt + 1)
                     }
                 }
+            }
+        }
+    }
+
+    /// DHCP can hand the guest a new address (after sleep, or a lease the
+    /// vmnet server forgot). UDP forwards and the menu use the IP, so keep it
+    /// current instead of trusting the one read at bring-up.
+    private func refreshGuestIP() {
+        guard dockerReady, !stopped else { return }
+        GuestIPResolver.fetch(connect: vm.vsockConnector()) { [weak self] ip in
+            DispatchQueue.main.async {
+                guard let self, !self.stopped, let ip, ip != self.guestIP else { return }
+                HostLog.write("guest IP changed: \(self.guestIP ?? "none") → \(ip)")
+                self.guestIP = ip
+                self.forwarder.setGuestIP(ip)
+                self.onUpdate?()
             }
         }
     }

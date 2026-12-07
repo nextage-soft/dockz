@@ -1,0 +1,25 @@
+#!/bin/sh
+# Connects one host connection (vsock 2379, run by socat) to a published port
+# inside the guest. The host sends one header line, "tcp <address> <port>",
+# then the raw stream. <address> is what the port is bound to in the guest:
+# 127.0.0.1 or ::1 for a wildcard publish, else the published address.
+# Going through vsock instead of the VM's IP means a forwarded port keeps
+# working when the Mac loses its route to the VM network (VPN
+# clients and network changes delete it) or the guest's DHCP address changes.
+#
+# `read` takes the header one byte at a time from a socket, so none of the
+# stream that follows is consumed here — socat gets it intact.
+read -r proto address port || exit 1
+[ "$proto" = tcp ] || exit 1
+case "$port" in '' | *[!0-9]*) exit 1 ;; esac
+[ "$port" -ge 1 ] && [ "$port" -le 65535 ] || exit 1
+# Only IP literals: nothing else may reach socat's address parser.
+case "$address" in '' | *[!0-9A-Fa-f.:]*) exit 1 ;; esac
+# FD:0,shut-down, not "-": stdin and stdout are the same socket, so closing
+# stdout alone sent no FIN and a server that closed first (HTTP/1.0, redis
+# QUIT, a refused backend) left the Mac client hanging until it gave up.
+# shutdown() on the socket ends that direction while the other stays open.
+case "$address" in
+    *:*) exec socat -t 2147483 FD:0,shut-down "TCP6:[$address]:$port" ;;
+    *) exec socat -t 2147483 FD:0,shut-down "TCP4:$address:$port" ;;
+esac

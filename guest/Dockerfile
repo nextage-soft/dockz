@@ -18,8 +18,9 @@ RUN socat -V | grep -qi vsock
 
 COPY rootfs/ /
 
-RUN chmod +x /etc/init.d/dockz-agent /etc/init.d/dockz-resize /etc/init.d/rosetta-binfmt \
-      /usr/local/bin/dockz-print-ip /usr/local/bin/dockz-poweroff \
+# Same directories GuestRootfsSync treats as executable, so a new helper
+# never lands as 644 on a fresh image (sync compares content, not mode).
+RUN chmod +x /etc/init.d/* /usr/local/bin/* \
  && sed -i "s|@SHARE_PATH@|${SHARE_PATH}|g" /etc/fstab \
  && mkdir -p "${SHARE_PATH}" /media/rosetta /boot/efi \
  && echo dockz > /etc/hostname \

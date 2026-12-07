@@ -7,8 +7,10 @@ import Virtualization
 /// can be stripped.
 enum GuestShellRunner {
     static let shellVsockPort: UInt32 = 2378
-    private static let beginMarker = "__DOCKZ_BEGIN__"
-    private static let endMarker = "__DOCKZ_END__"
+    static let beginMarker = "__DOCKZ_BEGIN__"
+    static let endMarker = "__DOCKZ_END__"
+    static let timeout: TimeInterval = 30
+    private static let maxOutput = 4 * 1024 * 1024
 
     static func run(
         script: String,
@@ -25,28 +27,74 @@ enum GuestShellRunner {
             Thread.detachNewThread {
                 let fd = connection.fileDescriptor
                 let command = "echo \(encoded) | base64 -d | /bin/sh 2>&1; exit\n"
-                _ = Array(command.utf8).withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
-
-                var collected = Data()
-                var buffer = [UInt8](repeating: 0, count: 16 * 1024)
-                let deadline = Date().addingTimeInterval(30)
-                while Date() < deadline {
-                    let count = read(fd, &buffer, buffer.count)
-                    if count <= 0 { break }
-                    collected.append(contentsOf: buffer[0..<count])
-                    if collected.count > 4 * 1024 * 1024 { break }
-                }
+                let deadline = Date().addingTimeInterval(timeout)
+                let output = writeAll(fd, Array(command.utf8), deadline: deadline)
+                    ? collectOutput(fd: fd, deadline: deadline)
+                    : nil
                 connection.close()
-
-                let text = String(decoding: collected, as: UTF8.self)
-                guard let beginRange = text.range(of: beginMarker),
-                      let endRange = text.range(of: endMarker, range: beginRange.upperBound..<text.endIndex) else {
-                    completion(nil)
-                    return
-                }
-                let payload = text[beginRange.upperBound..<endRange.lowerBound]
-                completion(payload.trimmingCharacters(in: .whitespacesAndNewlines))
+                completion(output)
             }
         }
+    }
+
+    /// Reads until the end marker, EOF, or `deadline`, and returns what lies
+    /// between the markers (nil without both).
+    ///
+    /// Returns as soon as the end marker arrives instead of waiting for EOF:
+    /// anything the script leaves running with the session as its stdio keeps
+    /// the socket open (the rootfs sync's delayed service restart did), and a
+    /// read waiting for EOF then never returned — the callback never fired and
+    /// the thread leaked. poll() bounds every wait, so the deadline holds too.
+    static func collectOutput(fd: Int32, deadline: Date) -> String? {
+        var collected = Data()
+        var buffer = [UInt8](repeating: 0, count: 16 * 1024)
+        while collected.count <= maxOutput {
+            if let payload = payload(in: collected) { return payload }
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { break }
+            var descriptor = pollfd(fd: fd, events: Int16(POLLIN), revents: 0)
+            let ready = poll(&descriptor, 1, Int32(min(remaining * 1000, Double(Int32.max - 1))) + 1)
+            if ready < 0 && errno == EINTR { continue }
+            guard ready > 0 else { break }
+            let count = read(fd, &buffer, buffer.count)
+            if count < 0 && (errno == EINTR || errno == EAGAIN) { continue }
+            guard count > 0 else { break }
+            collected.append(contentsOf: buffer[0..<count])
+        }
+        return payload(in: collected)
+    }
+
+    /// The text between the markers, or nil until both have arrived.
+    static func payload(in data: Data) -> String? {
+        let text = String(decoding: data, as: UTF8.self)
+        guard let beginRange = text.range(of: beginMarker),
+              let endRange = text.range(of: endMarker, range: beginRange.upperBound..<text.endIndex) else {
+            return nil
+        }
+        return text[beginRange.upperBound..<endRange.lowerBound].trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Writes everything before `deadline`. The command carries whole
+    /// scripts (the rootfs sync sends every file) and can be larger than the
+    /// socket buffer, so a full buffer waits in poll() instead of retrying in
+    /// a spin, and a guest that stops reading can't hold the thread forever.
+    static func writeAll(_ fd: Int32, _ bytes: [UInt8], deadline: Date) -> Bool {
+        var offset = 0
+        while offset < bytes.count {
+            let written = bytes[offset...].withUnsafeBytes { write(fd, $0.baseAddress, $0.count) }
+            if written > 0 {
+                offset += written
+                continue
+            }
+            guard written < 0, errno == EINTR || errno == EAGAIN else { return false }
+            if errno == EINTR { continue }
+            let remaining = deadline.timeIntervalSinceNow
+            guard remaining > 0 else { return false }
+            var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+            let ready = poll(&descriptor, 1, Int32(min(remaining * 1000, Double(Int32.max - 1))) + 1)
+            if ready < 0 && errno == EINTR { continue }
+            guard ready > 0 else { return false }
+        }
+        return true
     }
 }

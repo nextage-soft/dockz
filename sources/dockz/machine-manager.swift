@@ -28,13 +28,13 @@ final class MachineManager: ObservableObject {
     @Published var bases: [MachineBase] = []
 
     private var controllers: [String: VMController] = [:]
+    /// kubectl forwards of running cluster masters (machine-api-forward-lifecycle.swift).
+    var apiForwarders: [String: MachineAPIForwarder] = [:]
     // Internal (not private) so the provisioning extension in another file can reach them.
     let machinesDirectory = DockzPaths().baseDirectory.appendingPathComponent("machines", isDirectory: true)
     var machinesDir: URL { machinesDirectory }
     var basesDir: URL { machinesDirectory.appendingPathComponent("bases", isDirectory: true) }
     private var baseImageURL: URL { MachineSSHKey.baseImageURL }
-    private var sshKeyURL: URL { MachineSSHKey.privateKeyURL }
-    var sshKeyPath: String { sshKeyURL.path }
     var machineSSHPublicKey: String? { MachineSSHKey.ensure() }
     private var provisionedThisBoot: Set<String> = []
 
@@ -202,6 +202,7 @@ final class MachineManager: ObservableObject {
                 self.afterBoot(name)
             case .stopped, .failed:
                 self.controllers.removeValue(forKey: name)
+                self.stopAPIForward(name: name)
                 self.provisionedThisBoot.remove(name)
                 self.updateMachine(name) { $0.ip = nil }
             default:
@@ -215,9 +216,15 @@ final class MachineManager: ObservableObject {
         controllers[name]?.stop()
     }
 
+    /// True from start until the machine's VM has stopped.
+    func isRunning(_ name: String) -> Bool {
+        controllers[name] != nil
+    }
+
     func delete(_ name: String) {
         let finish = { [weak self] in
             guard let self else { return }
+            self.stopAPIForward(name: name)
             try? FileManager.default.removeItem(at: self.directory(for: name))
             self.scan()
         }
@@ -238,13 +245,7 @@ final class MachineManager: ObservableObject {
             title: name,
             subtitle: "ssh root@\(ip)",
             executable: "/usr/bin/ssh",
-            arguments: [
-                "-i", sshKeyURL.path,
-                "-o", "StrictHostKeyChecking=no",
-                "-o", "UserKnownHostsFile=/dev/null",
-                "-o", "LogLevel=ERROR",
-                "root@\(ip)",
-            ]
+            arguments: MachineSSHKey.sshArguments(ip: ip)
         )
     }
 
@@ -324,6 +325,7 @@ final class MachineManager: ObservableObject {
     }
 
     private func onIPReady(_ name: String, ip: String) {
+        startAPIForward(name: name, ip: ip)
         // Apply the machine's template once per boot (SSH-driven; works on any distro).
         if !provisionedThisBoot.contains(name) {
             provisionedThisBoot.insert(name)

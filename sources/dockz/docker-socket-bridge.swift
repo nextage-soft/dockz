@@ -15,7 +15,7 @@ final class DockerSocketBridge {
     private let queue = DispatchQueue(label: "com.nextagesoft.dockz.socket-bridge")
     private var listenerFD: Int32 = -1
     private var acceptSource: DispatchSourceRead?
-    private var bridges: [UUID: FDBridge] = [:]
+    private lazy var relay = VsockClientRelay(vsockPort: vsockPort, connectVsock: connectVsock, queue: queue)
 
     init(socketPath: String, vsockPort: UInt32 = DockerSocketBridge.dockerVsockPort, connectVsock: @escaping VsockConnect) {
         self.socketPath = socketPath
@@ -77,41 +77,7 @@ final class DockerSocketBridge {
         while true {
             let clientFD = accept(listenerFD, nil, nil)
             guard clientFD >= 0 else { return }
-            connectGuest(clientFD: clientFD, attempt: 0)
+            relay.relay(clientFD: clientFD)
         }
-    }
-
-    private func connectGuest(clientFD: Int32, attempt: Int) {
-        connectVsock(vsockPort) { [weak self] result in
-            guard let self else {
-                close(clientFD)
-                return
-            }
-            self.queue.async {
-                switch result {
-                case .success(let connection):
-                    self.startBridge(clientFD: clientFD, guest: connection)
-                case .failure:
-                    // dockerd may still be booting — retry briefly, then drop.
-                    if attempt < 3 {
-                        self.queue.asyncAfter(deadline: .now() + 1.0) {
-                            self.connectGuest(clientFD: clientFD, attempt: attempt + 1)
-                        }
-                    } else {
-                        close(clientFD)
-                    }
-                }
-            }
-        }
-    }
-
-    private func startBridge(clientFD: Int32, guest connection: VZVirtioSocketConnection) {
-        let id = UUID()
-        let bridge = FDBridge(firstFD: clientFD, secondFD: connection.fileDescriptor) { [weak self] in
-            close(clientFD)
-            connection.close()
-            self?.queue.async { self?.bridges.removeValue(forKey: id) }
-        }
-        bridges[id] = bridge
     }
 }

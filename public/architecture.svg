@@ -73,7 +73,8 @@
   <text x="416" y="166" class="edget">Docker API</text>
 
   <line x1="410" y1="233" x2="510" y2="233" class="edgep"/>
-  <text x="416" y="225" class="edget">relay → guest IP</text>
+  <text x="416" y="225" class="edget">vsock 2379</text>
+  <text x="416" y="249" class="edget">published ports</text>
 
   <line x1="410" y1="330" x2="510" y2="330" class="edge"/>
   <text x="416" y="322" class="edget">virtio-blk</text>
@@ -93,7 +94,7 @@
   <text x="546" y="224" class="label" font-weight="700">Agents (socat over vsock)</text>
   <text x="546" y="244" class="sub">2375 → docker.sock   ·   2376 → report eth0 IP</text>
   <text x="546" y="262" class="sub">2377 → graceful poweroff   ·   2378 → debug shell</text>
-  <text x="546" y="282" class="sub">OpenRC services · first boot grows rootfs</text>
+  <text x="546" y="282" class="sub">2379 → published ports · OpenRC services</text>
 
   <!-- containers -->
   <rect x="530" y="312" width="340" height="120" rx="9" class="card"/>

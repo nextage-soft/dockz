@@ -110,7 +110,7 @@ extension MachineManager {
         DispatchQueue.global().async {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-            process.arguments = self.sshBaseArgs(ip: ip) + ["-o", "ConnectTimeout=4", "true"]
+            process.arguments = MachineSSHKey.sshArguments(ip: ip, remoteCommand: ["true"], connectTimeout: 4)
             process.standardOutput = FileHandle.nullDevice
             process.standardError = FileHandle.nullDevice
             try? process.run()
@@ -129,7 +129,7 @@ extension MachineManager {
         DispatchQueue.global().async {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-            process.arguments = self.sshBaseArgs(ip: ip) + ["/bin/sh", "-s"]
+            process.arguments = MachineSSHKey.sshArguments(ip: ip, remoteCommand: ["/bin/sh", "-s"])
             let stdin = Pipe()
             let output = Pipe()
             process.standardInput = stdin
@@ -159,7 +159,7 @@ extension MachineManager {
         DispatchQueue.global().async {
             let process = Process()
             process.executableURL = URL(fileURLWithPath: "/usr/bin/ssh")
-            process.arguments = self.sshBaseArgs(ip: ip) + ["cat", remotePath]
+            process.arguments = MachineSSHKey.sshArguments(ip: ip, remoteCommand: ["cat", remotePath])
             let output = Pipe()
             process.standardOutput = output
             process.standardError = FileHandle.nullDevice
@@ -167,20 +167,13 @@ extension MachineManager {
             let data = output.fileHandleForReading.readDataToEndOfFile()
             process.waitUntilExit()
             guard process.terminationStatus == 0,
-                  var config = String(data: data, encoding: .utf8) else { return }
-            // k3s writes server: https://127.0.0.1:6443 — point it at the VM IP.
-            config = config.replacingOccurrences(of: "127.0.0.1", with: ip)
-            try? config.write(to: self.kubeconfigURL(for: name), atomically: true, encoding: .utf8)
+                  let config = String(data: data, encoding: .utf8) else { return }
+            // Served through the localhost forward, not the VM IP (see
+            // machine-api-forward-lifecycle.swift).
+            DispatchQueue.main.async {
+                self.startAPIForward(name: name, ip: ip, freshConfig: config)
+            }
         }
     }
 
-    private func sshBaseArgs(ip: String) -> [String] {
-        [
-            "-i", sshKeyPath,
-            "-o", "StrictHostKeyChecking=no",
-            "-o", "UserKnownHostsFile=/dev/null",
-            "-o", "LogLevel=ERROR",
-            "root@\(ip)",
-        ]
-    }
 }

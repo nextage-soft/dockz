@@ -53,7 +53,10 @@ enum GuestRootfsSync {
     /// Shell script for the guest. Each file is compared byte for byte and
     /// replaced atomically only when it differs. Changed services restart
     /// detached and a second later, so this shell session (which runs under
-    /// dockz-agent itself) finishes first.
+    /// dockz-agent itself) finishes first. The background restart takes all
+    /// three of its stdio from /dev/null: a backgrounded list is a forked
+    /// subshell, and one still holding the session socket kept the 2378 shell
+    /// session open until the guest shut down.
     static func script(for files: [File]) -> String {
         var lines = ["changed_services=''"]
         for file in files {
@@ -70,7 +73,7 @@ enum GuestRootfsSync {
         }
         lines.append("""
         for svc in $changed_services; do
-          rc-service "$svc" status >/dev/null 2>&1 && setsid sh -c "sleep 1; rc-service $svc restart" >/dev/null 2>&1 &
+          { rc-service "$svc" status && setsid sh -c "sleep 1; rc-service $svc restart"; } </dev/null >/dev/null 2>&1 &
         done
         echo \(doneMarker)
         """)
