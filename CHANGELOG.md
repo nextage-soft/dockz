@@ -6,6 +6,17 @@ are taken from its section here.
 
 ## [Unreleased]
 
+### Fixed
+- Containers could lose the internet after the Mac switched networks (waking up, Wi-Fi ↔
+  Ethernet, a VPN reconnecting) while the Mac itself was online, until the VM restarted.
+  macOS picks the VM network's outbound interface when the network is created and keeps it.
+  DockZ now checks each running VM's outbound path when the Mac's network changes, when it
+  wakes and every two minutes. When a VM cannot reach the internet but the Mac can, DockZ
+  gives it a fresh NAT attachment: the VM keeps running, its IP and published ports stay, and
+  macOS picks the outbound interface again. Repairs are rate-limited and logged in host.log.
+  Settings → Integration has a switch for it (on by default). Cloud-image machines are not
+  covered yet: they have no vsock shell to run the check in.
+
 ## [0.2.6] - 2026-12-07
 
 ### Fixed

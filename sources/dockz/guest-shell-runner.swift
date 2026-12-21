@@ -17,8 +17,7 @@ enum GuestShellRunner {
         connect: @escaping DockerAPIClient.VsockConnect,
         completion: @escaping (String?) -> Void
     ) {
-        let fenced = "echo \(beginMarker)\n\(script)\necho \(endMarker)\n"
-        let encoded = Data(fenced.utf8).base64EncodedString()
+        let encoded = Data(fenced(script).utf8).base64EncodedString()
         connect(shellVsockPort) { result in
             guard case .success(let connection) = result else {
                 completion(nil)
@@ -35,6 +34,14 @@ enum GuestShellRunner {
                 completion(output)
             }
         }
+    }
+
+    /// The script between the markers, in a subshell: an `exit` or `exec` in
+    /// it ends only the subshell, so the end marker still prints. Without it
+    /// the network check's `exit 0` on success (2026-12-21) cut the end
+    /// marker, and every healthy guest read as "no answer".
+    static func fenced(_ script: String) -> String {
+        "echo \(beginMarker)\n(\n\(script)\n)\necho \(endMarker)\n"
     }
 
     /// Reads until the end marker, EOF, or `deadline`, and returns what lies

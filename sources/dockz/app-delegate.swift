@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var bringup: DockerBringupCoordinator?
     /// Keeps every running guest's clock on the Mac's (see guest-clock-sync.swift).
     private var clockSync: GuestClockSyncScheduler?
+    private var networkWatchdog: VMNetworkWatchdog?
     private var display = StatusMenuController.DisplayState()
     private let dashboardStore = DashboardStore()
     private var dashboardController: DashboardWindowController?
@@ -55,6 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings = DockzSettings.load(from: paths)
         configureDashboardStore()
         startClockSync()
+        startNetworkWatchdog()
         MainMenuBuilder.install(delegate: self)
 
         menuController = StatusMenuController(actions: .init(
@@ -160,6 +162,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ensureDiskLimit()
         let controller = VMController(paths: paths, settings: settings)
         controller.onStateChange = { [weak self] state in self?.vmStateChanged(state) }
+        controller.onNetworkAttachmentLost = { [weak self] in
+            self?.networkWatchdog?.attachmentLost(name: Self.dockerVMWatchdogName)
+        }
         vmController = controller
         controller.start()
     }
@@ -276,6 +281,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         clockSync = scheduler
     }
 
+    private static let dockerVMWatchdogName = "Docker VM"
+
+    private func startNetworkWatchdog() {
+        let watchdog = VMNetworkWatchdog(
+            targets: { [weak self] in
+                guard let self else { return [] }
+                var targets = self.dashboardStore.machineManager.networkRepairTargets()
+                if let vmController = self.vmController, self.display.dockerReady {
+                    targets.insert(.init(name: Self.dockerVMWatchdogName,
+                                         connect: vmController.vsockConnector(),
+                                         reattach: { vmController.reattachNetwork(completion: $0) }), at: 0)
+                }
+                return targets
+            },
+            isEnabled: { [weak self] in self?.settings.autoRepairNetwork ?? false })
+        dashboardStore.machineManager.onNetworkAttachmentLost = { [weak watchdog] name in
+            watchdog?.attachmentLost(name: name)
+        }
+        watchdog.start()
+        networkWatchdog = watchdog
+    }
+
     private func pushGuestTimeZone(completion: ((String?) -> Void)?) {
         guard let connect = vmController?.vsockConnector() else {
             completion?("VM is not running")
@@ -339,6 +366,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Stopped VM: saved now, applied at the next boot.
                 guard self.display.dockerReady else { return done(nil) }
                 self.pushGuestTimeZone(completion: done)
+            },
+            setNetworkAutoRepair: { [weak self] enabled in
+                guard let self else { return }
+                self.settings.autoRepairNetwork = enabled
+                self.settings.save(to: self.paths)
+                HostLog.write("network: auto-repair turned \(enabled ? "on" : "off")")
+                if enabled { self.networkWatchdog?.checkAll(.enabled) }
             }
         )
     }

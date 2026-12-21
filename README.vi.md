@@ -275,6 +275,11 @@ dữ liệu, và — trong mục **Advanced** — file `daemon.json` của engin
     tạo tức thì; đọc DHCP lease để lấy IP của machine. ssh của DockZ vào machine cũng gắn
     vào interface của VM, và kubeconfig của master trỏ tới một cổng `127.0.0.1` được
     chuyển tiếp tới API server của nó.
+  - Theo dõi mạng — macOS giữ cổng ra ngoài của mạng VM từ lúc mạng được tạo, nên VM có
+    thể mất internet sau khi Mac đổi mạng. Khi mạng Mac đổi, khi Mac thức dậy và cứ 2 phút,
+    DockZ kiểm đường ra ngoài của từng VM (và của chính Mac, để phân biệt NAT hỏng với Mac
+    mất mạng), rồi gắn lại mạng NAT cho VM bị hỏng mà không khởi động lại VM. Tắt được ở
+    Settings → Integration.
   - Khởi tạo lần đầu — một **VM builder netboot** Alpine dùng một lần rồi bỏ, được điều khiển qua
     serial console của nó bằng một expect engine nhỏ (`serial-expect.swift`),
     sẽ phân vùng và dựng `disk.img` từ đầu; script dựng máy phát ra

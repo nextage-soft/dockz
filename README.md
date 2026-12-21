@@ -275,6 +275,12 @@ folder, and — under **Advanced** — the engine's `daemon.json`.
     instant creation; DHCP-lease parsing for machine IPs. DockZ's ssh to a
     machine is pinned to the VM interface too, and a cluster master's
     kubeconfig points at a `127.0.0.1` port forwarded to its API server.
+  - Network watchdog — macOS keeps a VM network's outbound interface from when
+    the network was created, so a VM can lose the internet after the Mac
+    switches networks. When the Mac's network changes, on wake and every two
+    minutes, DockZ checks each VM's outbound path (and the Mac's own, to tell a
+    broken NAT from an offline Mac) and re-attaches a broken VM's NAT network
+    without restarting it. Settings → Integration turns it off.
   - First-run bootstrap — a throwaway Alpine **netboot builder VM**, driven over
     its serial console by a tiny expect engine (`serial-expect.swift`),
     partitions and provisions `disk.img` from scratch; the provision script

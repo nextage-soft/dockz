@@ -20,6 +20,8 @@ final class DashboardStore: ObservableObject {
         /// Saves the VM time zone ("" = follow the Mac) and applies it live;
         /// completion carries an error text or nil.
         var applyTimeZone: (String, @escaping (String?) -> Void) -> Void = { _, done in done(nil) }
+        /// Saves the network auto-repair switch and applies it live.
+        var setNetworkAutoRepair: (Bool) -> Void = { _ in }
     }
 
     @Published var containers: [ContainerSummary] = []

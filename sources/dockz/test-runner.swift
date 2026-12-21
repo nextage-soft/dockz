@@ -42,6 +42,7 @@ enum TestRunner {
         guestShell()
         kubectlForward()
         guestClock()
+        networkRepair()
         chunkReader()
 
         try? FileManager.default.removeItem(at: dataRoot)

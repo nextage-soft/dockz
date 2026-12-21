@@ -12,7 +12,9 @@ enum PinnedTCPConnect {
         return connect(ip: ip, port: port, interfaceIndex: interface.index, timeout: timeout)
     }
 
-    static func connect(ip: String, port: UInt16, interfaceIndex: UInt32, timeout: TimeInterval) -> Int32? {
+    /// `interfaceIndex` nil connects through the Mac's normal routing (used
+    /// to check the Mac's own reachability, see vm-network-egress-check.swift).
+    static func connect(ip: String, port: UInt16, interfaceIndex: UInt32?, timeout: TimeInterval) -> Int32? {
         var address = sockaddr_in()
         address.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
         address.sin_family = sa_family_t(AF_INET)
@@ -20,10 +22,12 @@ enum PinnedTCPConnect {
         guard inet_pton(AF_INET, ip, &address.sin_addr) == 1 else { return nil }
         let fd = socket(AF_INET, SOCK_STREAM, 0)
         guard fd >= 0 else { return nil }
-        var index = interfaceIndex
         let flags = fcntl(fd, F_GETFL)
-        guard setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, socklen_t(MemoryLayout<UInt32>.size)) == 0,
-              fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
+        var pinned = true
+        if var index = interfaceIndex {
+            pinned = setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &index, socklen_t(MemoryLayout<UInt32>.size)) == 0
+        }
+        guard pinned, fcntl(fd, F_SETFL, flags | O_NONBLOCK) == 0 else {
             close(fd)
             return nil
         }

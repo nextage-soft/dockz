@@ -9,6 +9,7 @@ struct VMSettingsView: View {
     @State private var diskLimitGB = 64.0
     @State private var shareHome = true
     @State private var enableRosetta = true
+    @State private var autoRepairNetwork = true
     @State private var loaded = false
     @State private var snapshotName = ""
     @State private var snapshotRefresh = 0
@@ -100,6 +101,14 @@ struct VMSettingsView: View {
                 Toggle("Share home directory (virtiofs bind mounts)", isOn: $shareHome)
                 Toggle("Rosetta (run linux/amd64 images)", isOn: $enableRosetta)
                 TimeZoneSettingRow(store: store)
+                Toggle("Reconnect the VM's network when it loses the internet", isOn: $autoRepairNetwork)
+                    .onChange(of: autoRepairNetwork) { enabled in
+                        // loadCurrent() sets the saved value; only a user flip is saved.
+                        guard loaded, enabled != store.hostActions?.currentSettings().autoRepairNetwork else { return }
+                        store.hostActions?.setNetworkAutoRepair(enabled)
+                    }
+                Text("When the Mac switches networks or a VPN reconnects, a VM can keep using the old route. DockZ checks and re-attaches the VM's network without a restart. Applies right away.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Start DockZ at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { enabled in
                         do {
@@ -383,6 +392,7 @@ struct VMSettingsView: View {
         diskLimitGB = Double(settings.diskLimitGB)
         shareHome = settings.shareHomeDirectory
         enableRosetta = settings.enableRosetta
+        autoRepairNetwork = settings.autoRepairNetwork
     }
 
     private func apply() {
