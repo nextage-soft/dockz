@@ -13,6 +13,7 @@ cask "dockz" do
   desc "Docker and Linux VMs on Apple Silicon, natively"
   homepage "https://dockz.nextagesoft.com/"
 
+  auto_updates true
   depends_on arch: :arm64
   depends_on macos: :sequoia
 
@@ -34,7 +35,7 @@ cask "dockz" do
     Until DockZ releases are notarized, macOS blocks the first launch:
     open System Settings → Privacy & Security and click "Open Anyway".
 
-    DockZ tracks the latest release; update with:
+    Update from inside DockZ (Settings → About), or with:
       brew upgrade --cask --greedy dockz
 
     `brew uninstall --zap dockz` also deletes ~/.dockz — the VM disk with all

@@ -6,6 +6,19 @@ are taken from its section here.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-22
+
+### Added
+- **Update & Restart**: DockZ installs its own new version when you press the button (Settings →
+  About, the badge next to the version, the menu bar or the notification). It asks first,
+  because all containers and Linux machines stop while it restarts. The download must carry
+  DockZ's signature, and if the new version does not start, the old one is put back by itself.
+  Where DockZ cannot replace itself (opened from the disk image, or no right to change the app)
+  it opens the release page.
+
+### Changed
+- When macOS does not let DockZ show notifications, `host.log` says which permission is set.
+
 ## [0.3.1] - 2026-12-22
 
 ### Added
@@ -266,7 +279,8 @@ Initial version, build from source only: the real `dockerd` in an Alpine VM on
 Virtualization.framework, Docker Desktop–style dashboard, Multipass-style Linux machines with
 k3s/k8s templates, automatic port forwarding, VM snapshots, Rosetta, Docker CLI on demand.
 
-[Unreleased]: https://github.com/nextage-soft/dockz/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/nextage-soft/dockz/compare/v0.4.0...HEAD
+[0.4.0]: https://github.com/nextage-soft/dockz/releases/tag/v0.4.0
 [0.3.1]: https://github.com/nextage-soft/dockz/releases/tag/v0.3.1
 [0.3.0]: https://github.com/nextage-soft/dockz/releases/tag/v0.3.0
 [0.2.6]: https://github.com/nextage-soft/dockz/releases/tag/v0.2.6

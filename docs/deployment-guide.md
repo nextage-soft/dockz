@@ -20,7 +20,7 @@ app opens but the VM never starts. Every signing command below passes that file.
    [Releases](https://github.com/nextage-soft/dockz/releases) and, optionally,
    check it against the published `.sha256`:
    ```bash
-   cd ~/Downloads && shasum -a 256 -c DockZ-0.3.1.dmg.sha256
+   cd ~/Downloads && shasum -a 256 -c DockZ-0.4.0.dmg.sha256
    ```
 2. Open the DMG and drag **DockZ** onto **Applications**.
 3. Launch DockZ. The first launch builds the Docker VM image (a few minutes).
@@ -89,7 +89,42 @@ What changes when you re-sign:
 - TLS environment keys live in the Secure Enclave and are not tied to the
   signature — they keep working.
 - Re-signing after every update is needed: an update replaces the app with
-  the release's own signature.
+  the release's own signature. That includes **Update & Restart** inside DockZ.
+
+---
+
+## 2b. Signing updates
+
+DockZ installs a release by itself only when the release carries
+`DockZ-<version>.dmg.sig`, an Ed25519 signature over the version and the DMG's
+SHA-256. This is separate from Apple's code signing. The private key stays in
+the maintainer's Keychain and is **not** a GitHub secret, so
+access to the repository alone is not enough to push an app to users. The
+script signs only the DMG that the Release workflow built from the commit your
+checkout has for that tag: fetch and look at the tag before you run it.
+
+Once:
+```bash
+swift run DockzApp update-key create    # prints the public key
+swift run DockzApp update-key backup    # private key to the clipboard
+```
+Put the public key in `AppUpdateSignature.publicKeys` and the private key in a
+password manager. A lost key means every user has to update by hand once.
+
+For each release, after the Release workflow has finished:
+```bash
+scripts/sign-release.sh 0.4.0
+```
+Until this has run, DockZ announces the version, and Update says it cannot be
+installed yet and offers the release page.
+macOS asks for the Keychain password, since each build of the command is new
+to it.
+
+To change the key: release a version that lists the old and the new public
+key, signed with the old one, then sign with the new one.
+
+`swift run DockzApp app-update-live` runs the whole update with throwaway apps
+(works, new version crashes or hangs, quit cancelled, bad signatures).
 
 ---
 
