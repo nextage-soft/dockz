@@ -280,6 +280,46 @@ dữ liệu, và — trong mục **Advanced** — file `daemon.json` của engin
     DockZ kiểm đường ra ngoài của từng VM (và của chính Mac, để phân biệt NAT hỏng với Mac
     mất mạng), rồi gắn lại mạng NAT cho VM bị hỏng mà không khởi động lại VM. Tắt được ở
     Settings → Integration.
+  - Extensions — công cụ tuỳ chọn (Tailscale, Cloudflare Tunnel), DockZ chỉ tải khi bạn cài
+    từ trang Extensions. Bản mới nhất lấy từ nhà phát hành, kiểm SHA-256 của nhà phát hành
+    trên Mac, gửi qua vsock 2381 rồi kiểm lại trong VM. Mỗi extension chạy như một dịch vụ
+    trong guest (một script OpenRC chung, `dockz-ext.<tên>`), không phải container, nên không
+    bao giờ hiện trong danh sách container. File nằm ở `/var/lib/dockz/extensions/<tên>/`
+    (một phiên bản, cộng trạng thái riêng). Gỡ thì xoá hết và trả dung lượng lại cho `disk.img`.
+    Khi cập nhật, bản mới được giải nén cạnh bản cũ, link `current` chuyển sang bản mới, rồi
+    DockZ hỏi extension có chạy đúng không: chương trình chạy được, daemon trả lời, và nếu trước
+    đó đang kết nối thì phải kết nối lại đúng node cũ. Quá 30 giây chưa đạt thì link quay về bản
+    cũ. Chế độ Quick không có dịch vụ để hỏi nên chỉ kiểm được chương trình có chạy, tunnel đang
+    dùng giữ bản cũ, tunnel dự phòng được thay. `previous` đánh dấu bản vừa bị thay, bị xoá sau một ngày hoặc sau một lần VM khởi động mà
+    bản mới vẫn chạy. Đăng nhập và trạng thái nằm ngoài thư mục phiên bản. Lệnh
+    `DockzApp extension-update-live` chạy toàn bộ việc này trên VM thật bằng một extension tạm.
+    Label compose `dockz.tailscale=join` và `dockz.cloudflare=join` dùng để chia sẻ một service,
+    trừ khi chính image đã mang sẵn label đó. Mọi nút và công tắc chia sẻ đi qua cùng một bước
+    kiểm tra (`extension-share-request.swift`): extension chưa sẵn sàng thì dẫn sang trang
+    Extensions, container sắp vừa public vừa nằm trong tailnet thì hỏi lại trước. Ghi cả hai label
+    trong file compose được coi là đã đồng ý.
+    Tailscale chạy kernel networking (`tailscale0`), tắt luật firewall riêng của nó và giữ DNS
+    của VM. Mỗi cổng container được chia sẻ là một forward `tailscale serve --tcp` tới địa chỉ
+    container. `dockz-ext-fence` chặn `tailscale0` từ `DOCKER-USER` và `INPUT`: chỉ cổng serve
+    được vào, chỉ container đã chia sẻ được ra. App giữ hai thứ này khớp theo sự kiện Docker và
+    mỗi 20 giây.
+    Cloudflare Tunnel có hai chế độ. Khi đăng nhập, `cloudflared tunnel login` chạy nền trong VM
+    và app mở URL nó in ra. File `cert.pem` nhận được nằm trong thư mục trạng thái của extension
+    trong VM, app chỉ đọc API token trong đó vào bộ nhớ khi cần gọi API. Dịch vụ chạy
+    `cloudflared tunnel run --token-file`, token của tunnel nằm trên tmpfs, lấy lại sau mỗi lần
+    VM khởi động. Route nằm ở Cloudflare: app đặt ingress của tunnel và gắn từng tên miền vào
+    tunnel (đúng lệnh `cloudflared tunnel route dns` gọi), chỉ khi có thay đổi. Chế độ Quick chạy
+    một `cloudflared tunnel --url http://127.0.0.1:<cổng relay>` cho mỗi cổng public, chạy nền
+    với pidfile trên tmpfs, cùng một relay socat từ cổng loopback đó tới container. App luôn giữ
+    sẵn một tunnel dự phòng chưa gắn container, địa chỉ trycloudflare.com của nó đã phân giải được
+    ở chính name server của trycloudflare, nên khi chia sẻ chỉ cần bật relay và link hiện ngay.
+    Container đã chia sẻ mà dừng hay được tạo lại thì vẫn giữ tunnel, chỉ dừng relay, rồi khi
+    chạy lại (kể cả với IP mới) chỉ bật relay mới, tunnel và địa chỉ giữ nguyên. Tunnel đã phục vụ một
+    container sẽ dừng khi container rời đi, không bao giờ trao cho container khác. Việc tunnel nào
+    phục vụ cổng nào được lưu trong VM, nên app khởi động lại vẫn biết. Lệnh
+    `DockzApp cloudflare-quick-live` kiểm tra toàn bộ việc này trên VM và Cloudflare thật, không
+    cần giao diện. Một cổng container chỉ được đưa ra chọn khi phép dò
+    từ VM cho thấy nó trả lời HTTP hoặc HTTPS.
   - Khởi tạo lần đầu — một **VM builder netboot** Alpine dùng một lần rồi bỏ, được điều khiển qua
     serial console của nó bằng một expect engine nhỏ (`serial-expect.swift`),
     sẽ phân vùng và dựng `disk.img` từ đầu; script dựng máy phát ra
@@ -358,6 +398,7 @@ Settings):
 | `environments.json`, `environments/<id>/` | Các Docker engine khác (0600); `ca.pem` / `cert.pem` công khai của environment TLS và handle khoá Secure Enclave `client-key.se` |
 | `snapshots/`   | Snapshot ổ đĩa VM + `index.json`                               |
 | `machines/`    | Máy Linux kiểu Multipass (`machines/bases/` = image của các distro) |
+| `extensions.json`, `extensions/cache/` | Extension đã cài, container nào được chia sẻ qua chúng và trên cổng hay tên public nào, cùng cài đặt như login server của Tailscale hay chế độ và domain Cloudflare (không có token: phần đăng nhập Cloudflare nằm trong VM). File tải về chỉ nằm trong cache tới khi đã vào VM |
 
 ## Kiểm thử
 

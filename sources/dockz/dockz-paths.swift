@@ -37,6 +37,13 @@ struct DockzPaths {
         managedDockerConfig.appendingPathComponent("cli-plugins/docker-compose")
     }
 
+    // MARK: - Extensions (programs live in the VM, see ExtensionStore)
+
+    /// The user's extension choices: what is installed, which containers joined.
+    var extensionsConfig: URL { baseDirectory.appendingPathComponent("extensions.json") }
+    /// Downloads on their way into the VM, deleted once sent.
+    var extensionCache: URL { baseDirectory.appendingPathComponent("extensions/cache", isDirectory: true) }
+
     var diskImageExists: Bool {
         FileManager.default.fileExists(atPath: diskImage.path)
     }

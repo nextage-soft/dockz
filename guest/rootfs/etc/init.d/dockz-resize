@@ -7,7 +7,16 @@ depend() {
     before docker
 }
 
+# The disk size the root partition was last grown to. Growing rewrites the
+# partition table on every boot otherwise (0.45 s of each boot, measured
+# 2026-12-21), though the disk only grows when the user enlarges it.
+GROWN_MARK=/var/lib/dockz/root-grown-to-sectors
+
 start() {
+    size=$(cat /sys/block/vda/size 2>/dev/null)
+    if [ -n "$size" ] && [ "$size" = "$(cat "$GROWN_MARK" 2>/dev/null)" ]; then
+        return 0
+    fi
     ebegin "Growing root filesystem to fill disk"
     # The host truncates disk.img to its full size after installing the small
     # build artifact, so the GPT backup header must be moved to the new end
@@ -15,6 +24,8 @@ start() {
     sfdisk --relocate gpt-bak-std /dev/vda 2>/dev/null || true
     echo ", +" | sfdisk --force --no-reread -N 2 /dev/vda 2>/dev/null || true
     partx -u /dev/vda 2>/dev/null || true
-    resize2fs /dev/vda2 2>/dev/null || true
+    if resize2fs /dev/vda2 2>/dev/null && [ -n "$size" ]; then
+        mkdir -p "${GROWN_MARK%/*}" && echo "$size" > "$GROWN_MARK"
+    fi
     eend 0
 }

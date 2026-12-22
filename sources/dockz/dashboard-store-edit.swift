@@ -22,56 +22,46 @@ extension DashboardStore {
     /// "-copy" suffix and host ports are cleared — duplicating them verbatim
     /// would collide with the original the moment the copy starts.
     func beginDuplicateContainer(_ container: ContainerSummary) {
-        guard let api = apiProvider() else { return }
-        api.inspectContainerDict(id: container.id) { [weak self] inspect in
-            DispatchQueue.main.async {
-                guard let self, let inspect else {
-                    self?.lastError = "Could not inspect \(container.name)"
-                    return
-                }
-                var form = ContainerConfigBuilder.formFromInspect(inspect)
-                form.name = form.name.isEmpty ? "" : "\(form.name)-copy"
-                form.portsText = ""
-                self.duplicatePayload = DuplicatePayload(form: form)
+        guard let api = requireAPI() else { return }
+        api.inspectContainerDict(id: container.id, completion: fromThisEngine { store, inspect in
+            guard let inspect else {
+                store.lastError = "Could not inspect \(container.name)"
+                return
             }
-        }
+            var form = ContainerConfigBuilder.formFromInspect(inspect)
+            form.name = form.name.isEmpty ? "" : "\(form.name)-copy"
+            form.portsText = ""
+            store.duplicatePayload = DuplicatePayload(form: form)
+        })
     }
 
     func beginEditContainer(_ container: ContainerSummary) {
-        guard let api = apiProvider() else { return }
-        api.inspectContainerDict(id: container.id) { [weak self] inspect in
-            DispatchQueue.main.async {
-                guard let self, let inspect else {
-                    self?.lastError = "Could not inspect \(container.name)"
-                    return
-                }
-                self.editPayload = EditContainerPayload(
-                    id: container.id,
-                    originalName: container.name,
-                    form: ContainerConfigBuilder.formFromInspect(inspect),
-                    baseInspect: inspect
-                )
+        guard let api = requireAPI() else { return }
+        api.inspectContainerDict(id: container.id, completion: fromThisEngine { store, inspect in
+            guard let inspect else {
+                store.lastError = "Could not inspect \(container.name)"
+                return
             }
-        }
+            store.editPayload = EditContainerPayload(
+                id: container.id,
+                originalName: container.name,
+                form: ContainerConfigBuilder.formFromInspect(inspect),
+                baseInspect: inspect
+            )
+        })
     }
 
     func applyEditedContainer(_ payload: EditContainerPayload, form: RunContainerForm, completion: @escaping (Bool) -> Void) {
-        guard let api = apiProvider() else {
-            completion(false)
-            return
+        run(busyKey: "edit-container", then: { [weak self] success in
+            self?.closeDetail()
+            completion(success)
+        }) { api, finish in
+            replaceContainer(payload, with: form, api: api, finish: finish)
         }
-        busyIDs.insert("edit-container")
-        let finish: (String?) -> Void = { [weak self] errorMessage in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.busyIDs.remove("edit-container")
-                if let errorMessage { self.lastError = errorMessage }
-                self.closeDetail()
-                self.refreshAll()
-                completion(errorMessage == nil)
-            }
-        }
+    }
 
+    private func replaceContainer(_ payload: EditContainerPayload, with form: RunContainerForm,
+                                  api: DockerAPIClient, finish: @escaping (String?) -> Void) {
         let merged = ContainerConfigBuilder.mergeForEdit(base: payload.baseInspect, form: form)
         let finalName = form.name.trimmingCharacters(in: .whitespaces).isEmpty
             ? payload.originalName

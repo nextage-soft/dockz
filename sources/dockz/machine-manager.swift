@@ -310,7 +310,8 @@ final class MachineManager: ObservableObject {
         guard let controller = controllers[name] else { return }
         GuestIPResolver.fetch(connect: controller.vsockConnector()) { [weak self] ip in
             DispatchQueue.main.async {
-                guard let self else { return }
+                // Stopped (or started again) while it was asked: not its IP.
+                guard let self, self.controllers[name] === controller else { return }
                 if let ip {
                     self.updateMachine(name) { $0.ip = ip }
                     GuestShellRunner.run(
@@ -318,7 +319,7 @@ final class MachineManager: ObservableObject {
                         connect: controller.vsockConnector()
                     ) { _ in }
                     self.onIPReady(name, ip: ip)
-                } else if attempt < 15, self.controllers[name] != nil {
+                } else if attempt < 15 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                         self.resolveVsockIP(name, attempt: attempt + 1)
                     }

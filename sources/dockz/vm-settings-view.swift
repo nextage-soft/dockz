@@ -129,14 +129,14 @@ struct VMSettingsView: View {
             DockerCLISettingsSection(store: store)
             Section {
                 HStack {
-                    Text("VM: \(store.vmDisplayState)")
+                    Text("VM: \(store.localEngine.label)")
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Apply & Restart VM") {
                         if diskShrinkPending { confirmShrink = true } else { apply() }
                     }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(store.diskMaintenance != nil)
+                    .disabled(store.localEngine.isInMaintenance)
                 }
                 Text("Changes take effect after the VM restarts. Running containers will stop.")
                     .font(.caption)
@@ -241,9 +241,12 @@ struct VMSettingsView: View {
             Text("Running containers stop. A safety copy of the disk is kept until the shrink succeeds; if your data does not fit in \(Int(diskLimitGB)) GB, the disk is left as it is.")
         }
         // A failed shrink sets the limit back to the disk's real size; show it.
-        .onChange(of: store.diskMaintenance) { maintenance in
-            guard maintenance == nil, let settings = store.hostActions?.currentSettings() else { return }
+        .onChange(of: store.localEngine.isInMaintenance) { maintenance in
+            guard !maintenance, let settings = store.hostActions?.currentSettings() else { return }
             diskLimitGB = Double(settings.diskLimitGB)
+        }
+        .onChange(of: store.localEngine.isReady) { ready in
+            if ready { store.loadBaseSystemInfo() }
         }
         .onAppear {
             loadCurrent()
@@ -279,7 +282,7 @@ struct VMSettingsView: View {
                         Label("Reclaim Free Space", systemImage: "arrow.down.right.and.arrow.up.left")
                     }
                 }
-                .disabled(store.reclaimBusy || !store.engineReady)
+                .disabled(store.reclaimBusy || !store.localEngine.isReady)
                 Button {
                     showCleanup = true
                 } label: {
@@ -368,7 +371,7 @@ struct VMSettingsView: View {
 
     private func baseSystemRow(_ label: String, key: String, icon: String) -> some View {
         LabeledContent {
-            Text(store.baseSystem[key] ?? (store.engineReady ? "…" : "—"))
+            Text(store.baseSystem[key] ?? (store.localEngine.isReady ? "…" : "—"))
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
         } label: {

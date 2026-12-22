@@ -209,8 +209,7 @@ struct EnvironmentEditorView: View {
                 Spacer()
                 Button("Save") {
                     applyPort()
-                    store.environments.save(draft)
-                    store.environments.check(draft)
+                    store.saveEnvironment(draft)
                     dismiss()
                 }
                 .keyboardShortcut(.defaultAction)

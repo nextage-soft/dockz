@@ -55,6 +55,33 @@ struct ContainerSummary: Identifiable, Equatable {
             }
         }
         publicTCPPorts = publicPorts.sorted()
+        var privatePorts: Set<Int> = []
+        for entry in (dict["Ports"] as? [[String: Any]] ?? []) {
+            if (entry["Type"] as? String ?? "tcp") == "tcp", let privatePort = entry["PrivatePort"] as? Int {
+                privatePorts.insert(privatePort)
+            }
+        }
+        privateTCPPorts = privatePorts.sorted()
+        let networks = ((dict["NetworkSettings"] as? [String: Any])?["Networks"] as? [String: [String: Any]]) ?? [:]
+        networkIPv4Addresses = networks.keys.sorted().compactMap { name in
+            guard let address = networks[name]?["IPAddress"] as? String, !address.isEmpty else { return nil }
+            return address
+        }
+        networkMode = (dict["HostConfig"] as? [String: Any])?["NetworkMode"] as? String
+    }
+
+    /// TCP ports the container declares (EXPOSE or published), inside it.
+    let privateTCPPorts: [Int]
+    /// The container's IPv4 address on each of its networks, by network name.
+    let networkIPv4Addresses: [String]
+    /// "host" when it shares the VM's network.
+    let networkMode: String?
+
+    /// Where something in the VM reaches this container: its first network
+    /// address, or the VM itself for host-network containers.
+    var addressInVM: String? {
+        if networkMode == "host" { return "127.0.0.1" }
+        return networkIPv4Addresses.first
     }
 
     /// Host ports reachable at localhost (clickable in the UI).

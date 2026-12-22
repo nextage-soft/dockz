@@ -5,6 +5,7 @@ import AppKit
 final class StatusMenuController: NSObject {
     struct Actions {
         var openDashboard: () -> Void
+        var openExtensions: () -> Void
         var startVM: () -> Void
         var stopVM: () -> Void
         var useDockerContext: () -> Void
@@ -23,9 +24,18 @@ final class StatusMenuController: NSObject {
         /// Set while DockZ works on the stopped VM's disk (shrinking it to the
         /// limit): the VM must not start and the menu says why.
         var diskMaintenance: String?
+
+        var engine: LocalEngineState {
+            .make(vm: vmState, dockerReady: dockerReady, maintenance: diskMaintenance)
+        }
     }
 
+    /// Asked each time the menu opens: shares and updates change without
+    /// the VM's state changing.
+    var extensionSummary: () -> ExtensionMenuSummary = { .init() }
+
     private let statusItem: NSStatusItem
+    private let menu = NSMenu()
     private let actions: Actions
     private var display = DisplayState()
 
@@ -36,6 +46,8 @@ final class StatusMenuController: NSObject {
         if let button = statusItem.button {
             button.image = BrandContainerIcon.statusItemImage()
         }
+        menu.delegate = self
+        statusItem.menu = menu
         rebuildMenu()
     }
 
@@ -47,7 +59,7 @@ final class StatusMenuController: NSObject {
     // MARK: - Menu construction
 
     private func rebuildMenu() {
-        let menu = NSMenu()
+        menu.removeAllItems()
         menu.addItem(infoItem(title: "\(AppInfo.name) \(AppInfo.versionLong)"))
         menu.addItem(.separator())
         let dashboardItem = actionItem(title: "Open Dashboard…", action: #selector(openDashboard))
@@ -67,6 +79,13 @@ final class StatusMenuController: NSObject {
             menu.addItem(infoItem(title: "Forwarded ports: \(ports)"))
         }
         menu.addItem(infoItem(title: "Rosetta (amd64): \(display.rosettaAvailable ? "available" : "not installed")"))
+        let extensions = extensionSummary()
+        if let shared = extensions.sharedTitle {
+            menu.addItem(actionItem(title: shared, action: #selector(openExtensions)))
+        }
+        for title in extensions.updateTitles {
+            menu.addItem(actionItem(title: title, action: #selector(openExtensions)))
+        }
         menu.addItem(.separator())
 
         switch display.vmState {
@@ -81,13 +100,12 @@ final class StatusMenuController: NSObject {
         case .running:
             menu.addItem(actionItem(title: "Stop VM", action: #selector(stopVM)))
         }
-        menu.addItem(actionItem(title: "Use \"dockz\" Docker Context", action: #selector(useContext), enabled: display.dockerReady))
+        menu.addItem(actionItem(title: "Use \"dockz\" Docker Context", action: #selector(useContext), enabled: display.engine.isReady))
         menu.addItem(.separator())
         menu.addItem(actionItem(title: "Open Console Log", action: #selector(openConsoleLog)))
         menu.addItem(actionItem(title: "Open ~/.dockz Folder", action: #selector(openDataFolder)))
         menu.addItem(.separator())
         menu.addItem(actionItem(title: "Quit DockZ", action: #selector(quit)))
-        statusItem.menu = menu
     }
 
     private var vmStateLabel: String {
@@ -121,10 +139,17 @@ final class StatusMenuController: NSObject {
     // MARK: - Actions
 
     @objc private func openDashboard() { actions.openDashboard() }
+    @objc private func openExtensions() { actions.openExtensions() }
     @objc private func startVM() { actions.startVM() }
     @objc private func stopVM() { actions.stopVM() }
     @objc private func useContext() { actions.useDockerContext() }
     @objc private func openConsoleLog() { actions.openConsoleLog() }
     @objc private func openDataFolder() { actions.openDataFolder() }
     @objc private func quit() { actions.quit() }
+}
+
+extension StatusMenuController: NSMenuDelegate {
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        rebuildMenu()
+    }
 }

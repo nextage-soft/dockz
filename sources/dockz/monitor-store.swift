@@ -96,9 +96,16 @@ final class MonitorStore: ObservableObject {
         previousSampleAt = nil
     }
 
+    /// Counts engines measured: a sample asked from an earlier one is dropped.
+    private var session = 0
+
     /// Clears everything measured on the previous engine (rows, history,
-    /// delta baselines) while keeping the timer, so the new one starts clean.
-    func resetForEnvironmentChange() {
+    /// delta baselines) while keeping the timer, so the new one, or the same
+    /// VM after a restart, starts clean.
+    func resetForEngineChange() {
+        session += 1
+        breakdownInFlight = false
+        engineInfoLabel = ""
         statsStreams.stopAll()
         vm = nil
         vmCPUPercent = 0
@@ -131,9 +138,10 @@ final class MonitorStore: ObservableObject {
             vm = nil
             return
         }
+        let asked = session
         GuestShellRunner.run(script: MonitorParse.guestScript, connect: connect) { [weak self] output in
             DispatchQueue.main.async {
-                guard let self, let output,
+                guard let self, self.session == asked, let output,
                       let snapshot = MonitorParse.guestSnapshot(from: output) else { return }
                 if let previous = self.previousGuest {
                     self.vmCPUPercent = MonitorParse.cpuPercent(previous: previous, current: snapshot)
@@ -197,9 +205,10 @@ final class MonitorStore: ObservableObject {
     private func sampleBreakdown() {
         guard let client = api() else { return }
         breakdownInFlight = true
+        let asked = session
         client.systemDiskUsage { [weak self] dict in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, self.session == asked else { return }
                 self.breakdownInFlight = false
                 if let dict { self.breakdown = MonitorParse.diskBreakdown(from: dict) }
             }

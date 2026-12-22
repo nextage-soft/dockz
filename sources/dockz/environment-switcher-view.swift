@@ -83,7 +83,7 @@ struct EnvironmentSwitcher: View {
     }
 
     private func dotColor(_ environment: DockerEnvironment?) -> Color {
-        guard let environment else { return store.engineReady ? .green : .secondary }
+        guard let environment else { return store.localEngine.isReady ? .green : .secondary }
         switch environments.status(of: environment.id) {
         case .online: return .green
         case .checking, .unknown: return .orange

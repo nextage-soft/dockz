@@ -61,6 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
         menuController = StatusMenuController(actions: .init(
             openDashboard: { [weak self] in self?.openDashboard() },
+            openExtensions: { [weak self] in self?.openDashboardExtensions() },
             startVM: { [weak self] in self?.startVM() },
             stopVM: { [weak self] in self?.vmController?.stop() },
             useDockerContext: { DockerContextInstaller.useContext() },
@@ -74,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             quit: { NSApp.terminate(nil) }
         ))
+        menuController?.extensionSummary = { [weak dashboardStore] in dashboardStore?.extensions.menuSummary ?? .init() }
 
         display.rosettaAvailable = VZLinuxRosettaDirectoryShare.availability == .installed
         display.diskImageMissing = !paths.diskImageExists
@@ -255,6 +257,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             engineWatchdog.start(api: { [weak self] in self?.bringup?.apiClient }) { [weak self] in
                 self?.restartUnresponsiveEngine()
             }
+            // Serve keeps forwards to container addresses from before the
+            // boot, which Docker may now give to other containers: put the
+            // joins right as soon as the engine answers, not at the next tick.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                self?.dashboardStore.extensions.syncJoins()
+            }
         }
         display.dockerReady = bringup.dockerReady
         display.guestIP = bringup.guestIP
@@ -315,25 +323,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshMenu() {
         menuController?.update(display)
-        // Push the state into the dashboard too — its views must react the
-        // instant a Stop/Restart lands, not on the next poll.
-        dashboardStore.vmDisplayState = vmStateLabelText
-    }
-
-    private var vmStateLabelText: String {
-        switch display.vmState {
-        case .stopped: return "Stopped"
-        case .starting: return "Starting…"
-        case .running: return "Running"
-        case .stopping: return "Stopping…"
-        case .failed: return "Failed"
-        }
+        // The dashboard and the extensions react the instant the state
+        // changes, not on the next poll (same state again: nothing happens).
+        dashboardStore.localEngineChanged(to: display.engine)
     }
 
     // MARK: - Dashboard
 
     private func configureDashboardStore() {
-        dashboardStore.localAPIProvider = { [weak self] in self?.bringup?.apiClient }
+        // The same rule the pages follow: a VM on its way down is not asked.
+        dashboardStore.localAPIProvider = { [weak self] in
+            guard let self, self.display.engine.isReady else { return nil }
+            return self.bringup?.apiClient
+        }
         // Screen lock / sleep relocks TLS keys; don't leave the dashboard
         // pointed at an engine it can no longer reach.
         dashboardStore.environments.onSelectedEnvironmentLocked = { [weak dashboardStore] environment in
@@ -341,9 +343,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dashboardStore?.lastError = "\(environment.name) locked — select it again to unlock with Touch ID"
         }
         dashboardStore.localShellProvider = { [weak self] in
-            guard let self, self.display.vmState == .running else { return nil }
+            guard let self, self.display.engine.vmRuns else { return nil }
             return self.vmController?.vsockConnector()
         }
+        // Joined containers stay shared with no window open.
+        let extensions = dashboardStore.extensions
+        extensions.startJoinSync()
+        let notifier = SystemNotifier { [weak self] in self?.openDashboardExtensions() }
+        extensions.notify = { notifier.post(title: $0, body: $1) }
+        extensions.startUpdateChecks()
         dashboardStore.hostActions = .init(
             restartVM: { [weak self] newSettings in self?.applySettingsAndRestart(newSettings) },
             currentSettings: { [weak self] in self?.settings ?? DockzSettings() },
@@ -382,6 +390,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dashboardController = DashboardWindowController(store: dashboardStore)
         }
         dashboardController?.present()
+    }
+
+    private func openDashboardExtensions() {
+        dashboardStore.requestedSection = .extensions
+        openDashboard()
     }
 
     @objc func openDashboardSettings() {
@@ -558,7 +571,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setDiskMaintenance(_ text: String?) {
         display.diskMaintenance = text
-        dashboardStore.diskMaintenance = text
         refreshMenu()
     }
 

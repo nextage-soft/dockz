@@ -81,7 +81,6 @@ struct StacksListView: View {
         ) {
             Button("Down — containers and networks are removed", role: .destructive) {
                 if let row = pendingDown {
-                    store.showComposeOutput = true
                     store.stackDown(name: row.name)
                 }
                 pendingDown = nil
@@ -135,7 +134,6 @@ struct StacksListView: View {
                     .help("Edit compose YAML")
                     .disabled(store.composeRunning)
                     Button {
-                        store.showComposeOutput = true
                         store.stackUp(name: row.name, composePath: path)
                     } label: {
                         Image(systemName: "arrow.up.circle")
@@ -185,7 +183,6 @@ struct StacksListView: View {
             .lowercased()
             .replacingOccurrences(of: " ", with: "-")
         store.addStackFile(name: defaultName, composePath: url.path)
-        store.showComposeOutput = true
         store.stackUp(name: defaultName, composePath: url.path)
     }
 }
@@ -254,7 +251,7 @@ private struct StackEditorSheet: View {
                 Button("Deploy") { deploy() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.defaultAction)
-                    .disabled(sanitizedName.isEmpty || yaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.composeRunning)
+                    .disabled(sanitizedName.isEmpty || yaml.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.composeRunning || !store.engineReady)
             }
             .padding(12)
         }
@@ -262,7 +259,6 @@ private struct StackEditorSheet: View {
     }
 
     private func deploy() {
-        store.showComposeOutput = true
         store.deployStackFromEditor(name: sanitizedName, yaml: yaml, existingPath: existingPath)
         dismiss()
     }

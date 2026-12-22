@@ -1,0 +1,74 @@
+#!/sbin/openrc-run
+# One service per DockZ extension, all from this script: the host links
+# /etc/init.d/dockz-ext.<name> to it and adds that instance to the default
+# runlevel. The extension runs as a guest service, never as a container, so
+# it never shows up in `docker ps`, compose or the DockZ container list.
+#
+# Layout under /var/lib/dockz/extensions/<name>/:
+#   versions/<version>/  the programs of one installed version
+#   current              symlink to the version in use
+#   state/               the extension's own data (sign-in and so on).
+#                        Never inside a version folder, so updates keep it.
+#   service.conf         EXT_COMMAND, EXT_ARGS, EXT_MODULES, EXT_FENCE,
+#                        EXT_REQUIRES, written by the host. EXT_FENCE names a
+#                        network interface the extension adds: it is fenced
+#                        off (dockz-ext-fence) before the extension starts,
+#                        and only containers the user joined get through.
+#                        EXT_REQUIRES is a file the host writes once the user
+#                        set the extension up (a secret on tmpfs). Without it
+#                        the extension does not start.
+
+ext_name="${RC_SVCNAME#dockz-ext.}"
+ext_dir="/var/lib/dockz/extensions/$ext_name"
+description="DockZ extension $ext_name"
+
+EXT_COMMAND=""
+EXT_ARGS=""
+EXT_MODULES=""
+EXT_FENCE=""
+EXT_REQUIRES=""
+[ -r "$ext_dir/service.conf" ] && . "$ext_dir/service.conf"
+
+supervisor=supervise-daemon
+respawn_delay=5
+command="$ext_dir/current/$EXT_COMMAND"
+command_args="$EXT_ARGS"
+output_log="/var/log/dockz-ext.$ext_name.log"
+error_log="$output_log"
+
+# The guest disk is the user's: keep about the last 1 MB of each log.
+log_limit=1048576
+
+depend() {
+    need net localmount
+    after docker dockz-agent
+}
+
+start_pre() {
+    if [ "$RC_SVCNAME" = "dockz-ext" ]; then
+        eerror "dockz-ext runs only as an instance: dockz-ext.<name>"
+        return 1
+    fi
+    if [ -z "$EXT_COMMAND" ] || [ ! -x "$command" ]; then
+        eerror "extension $ext_name is not installed"
+        return 1
+    fi
+    if [ -n "$EXT_REQUIRES" ] && [ ! -s "$EXT_REQUIRES" ]; then
+        eerror "extension $ext_name is not set up yet"
+        return 1
+    fi
+    for module in $EXT_MODULES; do
+        modprobe "$module" 2>/dev/null || true
+    done
+    if [ -n "$EXT_FENCE" ] && ! /usr/local/bin/dockz-ext-fence --reapply "$EXT_FENCE" >/dev/null; then
+        eerror "cannot fence $EXT_FENCE, not starting $ext_name"
+        return 1
+    fi
+    mkdir -p "$ext_dir/state"
+    # Leftovers of a transfer the VM did not live to finish.
+    rm -rf "$ext_dir/incoming.partial" "$ext_dir/incoming.d" "$ext_dir/versions/.incoming"
+    if [ -f "$output_log" ] && [ "$(wc -c < "$output_log")" -gt "$log_limit" ]; then
+        tail -c "$log_limit" "$output_log" > "$output_log.trim" && mv "$output_log.trim" "$output_log"
+    fi
+    return 0
+}

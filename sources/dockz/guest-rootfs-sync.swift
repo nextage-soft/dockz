@@ -71,13 +71,24 @@ enum GuestRootfsSync {
                    : "")
                 + "; fi")
         }
-        lines.append("""
-        for svc in $changed_services; do
-          { rc-service "$svc" status && setsid sh -c "sleep 1; rc-service $svc restart"; } </dev/null >/dev/null 2>&1 &
-        done
-        echo \(doneMarker)
-        """)
+        lines.append(restartScript())
+        lines.append("echo \(doneMarker)")
         return lines.joined(separator: "\n")
+    }
+
+    /// Restarts each changed service that is running, and the running
+    /// instances of it: OpenRC multiplexes one script as `<name>.<instance>`
+    /// symlinks (dockz-ext.tailscale → dockz-ext). The base dockz-ext never
+    /// runs itself, so restarting only it left every instance on the old
+    /// script until the next boot.
+    static func restartScript(initDirectory: String = "/etc/init.d") -> String {
+        """
+        for base in $changed_services; do
+          for svc in "$base" $(cd \(initDirectory) 2>/dev/null && ls -d "$base".* 2>/dev/null); do
+            { rc-service "$svc" status && setsid sh -c "sleep 1; rc-service $svc restart"; } </dev/null >/dev/null 2>&1 &
+          done
+        done
+        """
     }
 
     /// Paths reported as changed, or nil when the script did not complete.

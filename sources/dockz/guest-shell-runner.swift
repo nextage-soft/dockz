@@ -17,7 +17,6 @@ enum GuestShellRunner {
         connect: @escaping DockerAPIClient.VsockConnect,
         completion: @escaping (String?) -> Void
     ) {
-        let encoded = Data(fenced(script).utf8).base64EncodedString()
         connect(shellVsockPort) { result in
             guard case .success(let connection) = result else {
                 completion(nil)
@@ -25,15 +24,21 @@ enum GuestShellRunner {
             }
             Thread.detachNewThread {
                 let fd = connection.fileDescriptor
-                let command = "echo \(encoded) | base64 -d | /bin/sh 2>&1; exit\n"
                 let deadline = Date().addingTimeInterval(timeout)
-                let output = writeAll(fd, Array(command.utf8), deadline: deadline)
+                let output = writeAll(fd, Array(command(for: script).utf8), deadline: deadline)
                     ? collectOutput(fd: fd, deadline: deadline)
                     : nil
                 connection.close()
                 completion(output)
             }
         }
+    }
+
+    /// The line the interactive shell gets: the fenced script, base64 so
+    /// no character of it is read by that shell. Also used by the live test
+    /// CLI over debug-shell.sock (debug-socket-shell-runner.swift).
+    static func command(for script: String) -> String {
+        "echo \(Data(fenced(script).utf8).base64EncodedString()) | base64 -d | /bin/sh 2>&1; exit\n"
     }
 
     /// The script between the markers, in a subshell: an `exit` or `exec` in

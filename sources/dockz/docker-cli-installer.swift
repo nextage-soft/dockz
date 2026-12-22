@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// Downloads the official static `docker` CLI + compose plugin into the DockZ
@@ -35,16 +34,12 @@ enum DockerCLIInstaller {
     /// Roughly how much the install downloads — shown before the user commits.
     static let approximateDownloadMB = 48
 
+    /// Download and checksum failures come from VerifiedDownload.Failure.
     enum InstallError: LocalizedError {
-        case downloadFailed(String)
-        case digestMismatch(String)
         case extractFailed(String)
 
         var errorDescription: String? {
             switch self {
-            case .downloadFailed(let what): return "Could not download \(what)."
-            case .digestMismatch(let what):
-                return "\(what) failed its checksum check and was discarded. Nothing was installed."
             case .extractFailed(let what): return "Could not unpack \(what)."
             }
         }
@@ -132,49 +127,10 @@ enum DockerCLIInstaller {
     /// Downloads to a temp file and verifies its digest before returning it.
     /// Verification happens *before* the file is ever marked executable.
     private static func download(_ pin: Pin, named what: String) throws -> URL {
-        let semaphore = DispatchSemaphore(value: 0)
-        var downloaded: URL?
-        var failure: Error?
-
-        let task = URLSession.shared.downloadTask(with: pin.url) { url, response, error in
-            defer { semaphore.signal() }
-            if let error { failure = error; return }
-            guard let url,
-                  let http = response as? HTTPURLResponse, http.statusCode == 200 else {
-                failure = InstallError.downloadFailed(what)
-                return
-            }
-            // The temp file vanishes when this handler returns — move it first.
-            let destination = FileManager.default.temporaryDirectory
-                .appendingPathComponent("dockz-\(UUID().uuidString)")
-            do {
-                try FileManager.default.moveItem(at: url, to: destination)
-                downloaded = destination
-            } catch {
-                failure = error
-            }
-        }
-        task.resume()
-        semaphore.wait()
-
-        if let failure { throw failure }
-        guard let file = downloaded else { throw InstallError.downloadFailed(what) }
-
-        guard try digest(of: file) == pin.sha256 else {
-            try? FileManager.default.removeItem(at: file)
-            throw InstallError.digestMismatch(what)
-        }
-        return file
-    }
-
-    private static func digest(of file: URL) throws -> String {
-        let handle = try FileHandle(forReadingFrom: file)
-        defer { try? handle.close() }
-        var hasher = SHA256()
-        while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
-            hasher.update(data: chunk)
-        }
-        return hasher.finalize().map { String(format: "%02x", $0) }.joined()
+        let destination = FileManager.default.temporaryDirectory
+            .appendingPathComponent("dockz-\(UUID().uuidString)")
+        try VerifiedDownload.fetch(pin.url, sha256: pin.sha256, named: what, to: destination)
+        return destination
     }
 
     /// The tarball holds a single `docker/docker`; pull just that out.

@@ -111,7 +111,8 @@ struct ContainersListView: View {
             onRemove: { pendingRemoval = container },
             onLogs: { logsContainer = container },
             onEdit: { store.beginEditContainer(container) },
-            onOpen: { store.openDetail(for: container) }
+            onOpen: { store.openDetail(for: container) },
+            extensions: store.environments.isLocal ? store.extensions : nil
         )
         .listRowSeparator(.hidden)
     }
@@ -168,6 +169,8 @@ private struct ContainerRow: View {
     let onLogs: () -> Void
     let onEdit: () -> Void
     let onOpen: () -> Void
+    /// The local engine's extensions, nil for a remote one.
+    let extensions: ExtensionStore?
     @State private var hovering = false
 
     var body: some View {
@@ -192,7 +195,10 @@ private struct ContainerRow: View {
                 }
                 .font(.caption)
                 .foregroundStyle(.secondary)
-                if !container.publicTCPPorts.isEmpty {
+                if let extensions {
+                    ContainerAddressButtons(extensions: extensions, tailscale: extensions.tailscale,
+                                            cloudflare: extensions.cloudflare, container: container)
+                } else if !container.publicTCPPorts.isEmpty {
                     HStack(spacing: 6) {
                         ForEach(container.publicTCPPorts, id: \.self) { port in
                             PortBadge(port: port)
@@ -225,6 +231,15 @@ private struct ContainerRow: View {
                 iconButton("arrow.clockwise", help: "Restart") { onAction("restart") }
             } else {
                 iconButton("play.fill", help: "Start") { onAction("start") }
+            }
+            if let extensions {
+                ForEach(ExtensionCatalog.all) { definition in
+                    if let share = definition.share {
+                        ExtensionShareButton(extensions: extensions, tailscale: extensions.tailscale,
+                                             cloudflare: extensions.cloudflare, container: container,
+                                             extensionID: definition.id, share: share)
+                    }
+                }
             }
             iconButton("doc.text", help: "Logs", action: onLogs)
             iconButton("pencil", help: "Edit & Recreate", action: onEdit)
