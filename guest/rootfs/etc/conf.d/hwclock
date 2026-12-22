@@ -1,0 +1,8 @@
+# DockZ: the VM's clock is set from the Mac's at every boot and after sleep,
+# so the virtual hardware clock is only read at boot. Writing it back on
+# shutdown cost 0.9 s of every stop (busybox hwclock waits for the next
+# second, measured 2026-12-21) for a value nothing reads.
+clock="UTC"
+clock_hctosys="YES"
+clock_systohc="NO"
+clock_args=""

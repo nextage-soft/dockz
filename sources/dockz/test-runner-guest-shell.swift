@@ -5,6 +5,7 @@ import Foundation
 extension TestRunner {
     static func guestShell() {
         runnerStopsAtEndMarker()
+        runnerSurvivesScriptExit()
         runnerHonoursDeadline()
         runnerWriteHonoursDeadline()
         syncRestartReleasesSession()
@@ -28,6 +29,24 @@ extension TestRunner {
         let output = GuestShellRunner.collectOutput(fd: ours, deadline: Date().addingTimeInterval(5))
         expectEqual(output, "hello", "guest shell: payload between the markers")
         expect(Date().timeIntervalSince(started) < 1, "guest shell: returns at the end marker, not at EOF")
+    }
+
+    /// A script that exits early (success paths do) still yields its output:
+    /// the fenced form runs in a real shell and the payload comes back.
+    private static func runnerSurvivesScriptExit() {
+        func payload(of script: String) -> String? {
+            let process = Process()
+            process.executableURL = URL(fileURLWithPath: "/bin/sh")
+            process.arguments = ["-c", GuestShellRunner.fenced(script)]
+            let pipe = Pipe()
+            process.standardOutput = pipe
+            try? process.run()
+            process.waitUntilExit()
+            return GuestShellRunner.payload(in: pipe.fileHandleForReading.readDataToEndOfFile())
+        }
+        expectEqual(payload(of: "echo done; exit 0"), "done", "guest shell: exit in the script keeps the end marker")
+        expectEqual(payload(of: "echo before; exec true"), "before", "guest shell: exec in the script keeps the end marker")
+        expectEqual(payload(of: "x=1\necho $x"), "1", "guest shell: plain multi-line script unchanged")
     }
 
     private static func runnerHonoursDeadline() {

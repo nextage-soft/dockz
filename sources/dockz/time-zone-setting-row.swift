@@ -23,7 +23,7 @@ struct TimeZoneSettingRow: View {
                 guard loaded else { return }
                 status = "Applying…"
                 store.hostActions?.applyTimeZone(zone) { error in
-                    status = error ?? (store.engineReady ? "Applied." : "Saved — applies when the VM starts.")
+                    status = error ?? (store.localEngine.isReady ? "Applied." : "Saved — applies when the VM starts.")
                 }
             }
             Text(status.isEmpty

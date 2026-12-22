@@ -31,6 +31,9 @@ final class VMController: NSObject, VZVirtualMachineDelegate {
 
     /// Called on the main queue whenever the state changes.
     var onStateChange: ((VMState) -> Void)?
+    /// Called on the main queue when Virtualization drops the VM's network
+    /// attachment (the device then has none, so the guest is offline).
+    var onNetworkAttachmentLost: (() -> Void)?
 
     private(set) var state: VMState = .stopped {
         didSet {
@@ -147,6 +150,27 @@ final class VMController: NSObject, VZVirtualMachineDelegate {
         }
     }
 
+    // MARK: - Network
+
+    /// Gives the running VM's network device a fresh NAT attachment. macOS
+    /// creates a new vmnet network for it and picks the outbound interface
+    /// again (see vm-network-egress-check.swift). The MAC address stays, so
+    /// the DHCP lease and guest IP normally stay too. Completion (on the main
+    /// queue) gets whether the device holds the new attachment.
+    func reattachNetwork(completion: @escaping (Bool) -> Void) {
+        queue.async {
+            guard let vm = self.virtualMachine, vm.state == .running,
+                  let device = vm.networkDevices.first else {
+                DispatchQueue.main.async { completion(false) }
+                return
+            }
+            let attachment = VZNATNetworkDeviceAttachment()
+            device.attachment = attachment
+            let attached = device.attachment === attachment
+            DispatchQueue.main.async { completion(attached) }
+        }
+    }
+
     func vsockConnector() -> (UInt32, @escaping (Result<VZVirtioSocketConnection, Error>) -> Void) -> Void {
         return { [weak self] port, completion in
             guard let self else {
@@ -177,5 +201,6 @@ final class VMController: NSObject, VZVirtualMachineDelegate {
                         networkDevice: VZNetworkDevice,
                         attachmentWasDisconnectedWithError error: Error) {
         HostLog.write("network attachment disconnected: \(error)")
+        DispatchQueue.main.async { self.onNetworkAttachmentLost?() }
     }
 }

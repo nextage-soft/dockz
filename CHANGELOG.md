@@ -6,6 +6,90 @@ are taken from its section here.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
+### Added
+- Extensions page: install optional tools into the Docker VM, downloaded only when you turn
+  one on. Tailscale and Cloudflare Tunnel are the first two. DockZ fetches the publisher's
+  latest release, checks it against the publisher's SHA-256 (a release without one is
+  refused), sends it into the VM and checks it again there. Extensions run as hidden VM
+  services, not containers, so they never appear in your container list. The card shows the
+  version and the space it uses in the VM. Removing an extension deletes its programs,
+  sign-in and log from the VM and trims the space from `disk.img`.
+- Extension updates. DockZ looks for new versions when it opens and once a day, and tells you
+  with a notification (once per version), a dot on Extensions, a button on the card and a line
+  in the menu bar. Press **Update to …** and your sign-in, joined containers and addresses stay
+  as they are. The new version must prove itself: its programs run, it answers, and it is
+  connected again as the same node. If not, DockZ goes back to the version you had by itself
+  and says why. With Quick tunnels only the first of these can be checked, and addresses in use
+  stay on the old version until the VM restarts, so they do not change. The version replaced is kept for a day or until the VM restarts, then deleted
+  and its space given back to the Mac, along with anything an unfinished install left behind.
+  **Update automatically** on the Extensions page is off by default, and never retries a version
+  that failed.
+- Each way of sharing has its own buttons on every container: one to turn it on or off, and,
+  while it is reachable, **Team link** or **Public link** to copy or open its address. The
+  buttons are there before the extension is: a click then says what is missing (not installed,
+  not signed in) and takes you to the Extensions page. Turning on the second way for the same
+  container asks first, because together they open a path from the internet through that
+  container into your tailnet.
+- The menu bar shows what can be reached from outside your Mac right now, for example
+  "Shared: 3 in tailnet, 1 public".
+- Compose services can share themselves with the labels `dockz.tailscale=join` and
+  `dockz.cloudflare=join`. A label that comes with the image does not count, so an image you
+  pull can never make itself public.
+- Share containers with your team over Tailscale, without making them public. Sign in from
+  the Tailscale card (Tailscale's own servers, or your Headscale with the Login server field)
+  and the VM joins your tailnet as `dockz-<your Mac>`. Nothing is shared by default: click the
+  Tailscale icon on a container, or turn on Sharing on its page, and pick its ports. Each port
+  gets an address like `dockz-mac.your-tailnet.ts.net:8080`, its own port when free, else one
+  from 20000 up, and keeps it across restarts. Inside the VM a fence keeps the tailnet away from everything else:
+  ports Docker publishes stay unreachable from the tailnet, and only shared containers can
+  reach tailnet machines. Sharing keeps working with no DockZ window open.
+- Make a container public on the internet with Cloudflare Tunnel, two ways to pick from on the
+  Cloudflare card. **Sign in with Cloudflare…** opens Cloudflare's sign-in page in your browser,
+  where you pick a domain. There is no API token to create or paste. DockZ makes one tunnel for
+  this Mac and runs it in the VM, and a public container gets
+  `https://<container name>.<your domain>`, the same across restarts. **Use Quick tunnels** needs
+  no account: each public port gets a random `https://….trycloudflare.com` address, meant for
+  testing. DockZ keeps one address ready in advance, so a link shows up about as soon as you
+  click instead of after the 5-15 s Cloudflare takes to hand one out and publish it. A container
+  that restarts with a new IP keeps its link. The address changes only when its tunnel restarts
+  (or the VM does), and an address that served one container is never given to another. Nothing is public by default: click the globe on a
+  container. Only ports that answer HTTP or HTTPS are offered, the first one by default, and you
+  can tick more (and, signed in, rename the address) on the container's page. DockZ adds and
+  removes the DNS records itself and never touches a record it did not make. A record the
+  sign-in may not delete is listed on the card for you to delete in the dashboard. Signing out
+  or removing the extension deletes the tunnel. The sign-in stays in the VM, and no Cloudflare
+  token is kept on the Mac.
+
+### Fixed
+- Stopping the Docker VM takes about 4 s instead of 9 s. The vsock relays left their open
+  connections running when they stopped, so dockerd waited its full 5 s for the app's
+  Docker connections to close. The VM also no longer writes its clock back on shutdown
+  (0.9 s), since DockZ sets it from the Mac's at every boot.
+- Starting the Docker VM: the network comes up about 1 s sooner (the guest skips IPv6
+  duplicate address detection, nobody else is on its network), the root partition is grown
+  only when the disk got bigger, not on every boot, and DockZ notices the engine is up
+  within a quarter second instead of up to 2 s later.
+- Pages showed old data, or "No containers yet", while the Docker VM was stopped, and their
+  buttons did nothing. Every part of the window now follows one engine state, the moment it
+  changes. With the VM down, Monitor, Containers, Stacks, Images, Volumes and Networks say so
+  and offer Start VM, and Extensions shows only what is installed. An action that cannot run
+  says why. An engine that does not answer is no longer shown as an empty one: a remote that
+  cannot be reached says so, and lists stay while dockerd restarts. Stopping the VM no longer
+  covers the window while you work on a remote engine.
+- Signing out of Cloudflare while the VM was stopped made DockZ forget the account and left
+  its tunnel and DNS records at Cloudflare. It is now refused until the VM can answer.
+- Containers could lose the internet after the Mac switched networks (waking up, Wi-Fi ↔
+  Ethernet, a VPN reconnecting) while the Mac itself was online, until the VM restarted.
+  macOS picks the VM network's outbound interface when the network is created and keeps it.
+  DockZ now checks each running VM's outbound path when the Mac's network changes, when it
+  wakes and every two minutes. When a VM cannot reach the internet but the Mac can, DockZ
+  gives it a fresh NAT attachment: the VM keeps running, its IP and published ports stay, and
+  macOS picks the outbound interface again. Repairs are rate-limited and logged in host.log.
+  Settings → Integration has a switch for it (on by default). Cloud-image machines are not
+  covered yet: they have no vsock shell to run the check in.
+
 ## [0.2.6] - 2026-12-07
 
 ### Fixed
@@ -170,7 +254,8 @@ Initial version, build from source only: the real `dockerd` in an Alpine VM on
 Virtualization.framework, Docker Desktop–style dashboard, Multipass-style Linux machines with
 k3s/k8s templates, automatic port forwarding, VM snapshots, Rosetta, Docker CLI on demand.
 
-[Unreleased]: https://github.com/nextage-soft/dockz/compare/v0.2.6...HEAD
+[Unreleased]: https://github.com/nextage-soft/dockz/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/nextage-soft/dockz/releases/tag/v0.3.0
 [0.2.6]: https://github.com/nextage-soft/dockz/releases/tag/v0.2.6
 [0.2.5]: https://github.com/nextage-soft/dockz/releases/tag/v0.2.5
 [0.2.4]: https://github.com/nextage-soft/dockz/releases/tag/v0.2.4

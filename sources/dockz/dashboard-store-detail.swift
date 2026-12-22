@@ -5,17 +5,18 @@ extension DashboardStore {
     // MARK: - Container detail
 
     func openDetail(for container: ContainerSummary) {
+        closeDetail()
         selectedContainer = container
         detailTab = 0
-        containerDetail = nil
-        containerStats = nil
-        detailInspectJSON = ""
-        detailLogs = ""
         reloadDetail()
     }
 
     func closeDetail() {
         selectedContainer = nil
+        containerDetail = nil
+        containerStats = nil
+        detailInspectJSON = ""
+        detailLogs = ""
     }
 
     // MARK: - Clean up
@@ -36,9 +37,12 @@ extension DashboardStore {
     func cleanUp(_ options: CleanupOptions) {
         guard !cleanupBusy else { return }
         guard let api = apiProvider() else {
-            cleanupResult = "Engine offline — start the VM first."
+            cleanupResult = localEngine.unavailableMessage
             return
         }
+        // Where it runs, taken now: another environment may be shown when it ends.
+        let local = environments.isLocal
+        let place = environments.selected.map { "on \($0.name)" } ?? "inside the VM"
         cleanupBusy = true
         cleanupResult = ""
 
@@ -59,8 +63,6 @@ extension DashboardStore {
                 DispatchQueue.main.async { [weak self] in
                     guard let self else { return }
                     self.cleanupBusy = false
-                    let local = self.environments.isLocal
-                    let place = self.environments.selected.map { "on \($0.name)" } ?? "inside the VM"
                     self.cleanupResult = firstError.map { "Cleanup ran with an error: \($0)" }
                         ?? "Freed \(DiskUsage.format(totalBytes)) \(place)" + (local ? " — reclaiming for your Mac…" : ".")
                     self.refreshAll()
@@ -88,8 +90,8 @@ extension DashboardStore {
     /// on a real image (2026-09-21). Safe while docker runs; no restart needed.
     func reclaimDiskSpace() {
         guard !reclaimBusy else { return }
-        guard let connect = shellProvider() else {
-            reclaimResult = "Engine offline — start the VM first."
+        guard let connect = localShellProvider() else {
+            reclaimResult = localEngine.unavailableMessage
             return
         }
         reclaimBusy = true
@@ -131,38 +133,34 @@ extension DashboardStore {
     func reloadDetail() {
         guard let api = apiProvider(), let container = selectedContainer else { return }
         let id = container.id
-        api.inspectContainer(id: id) { [weak self] detail in
-            DispatchQueue.main.async { self?.containerDetail = detail }
+        // An answer about a container that is no longer the open one is dropped.
+        func show<T>(_ apply: @escaping (DashboardStore, T) -> Void) -> (T) -> Void {
+            fromThisEngine { store, value in
+                guard store.selectedContainer?.id == id else { return }
+                apply(store, value)
+            }
         }
-        api.containerStats(id: id) { [weak self] stats in
-            DispatchQueue.main.async { self?.containerStats = stats }
-        }
-        api.inspectContainerRaw(id: id) { [weak self] json in
-            DispatchQueue.main.async { self?.detailInspectJSON = json }
-        }
-        api.fetchLogs(id: id) { [weak self] logs in
-            DispatchQueue.main.async { self?.detailLogs = logs }
-        }
+        api.inspectContainer(id: id, completion: show { store, detail in
+            if let detail { store.containerDetail = detail }
+        })
+        api.containerStats(id: id, completion: show { store, stats in store.containerStats = stats })
+        api.inspectContainerRaw(id: id, completion: show { store, json in store.detailInspectJSON = json })
+        api.fetchLogs(id: id, completion: show { store, logs in store.detailLogs = logs })
     }
 
     // MARK: - Image detail
 
     func openImageDetail(_ image: ImageSummary) {
-        guard let api = apiProvider() else { return }
-        api.inspectImage(id: image.id) { [weak self] json in
-            DispatchQueue.main.async {
-                self?.imageInspect = ImageInspectPayload(id: image.id, title: image.repoTag, json: json)
-            }
-        }
+        guard let api = requireAPI() else { return }
+        api.inspectImage(id: image.id, completion: fromThisEngine { store, json in
+            store.imageInspect = ImageInspectPayload(id: image.id, title: image.repoTag, json: json)
+        })
     }
 
     // MARK: - Base system info (Settings page)
 
     func loadBaseSystemInfo() {
-        guard let connect = shellProvider() else {
-            baseSystem = [:]
-            return
-        }
+        guard let connect = localShellProvider() else { return }
         let script = """
         . /etc/os-release 2>/dev/null; echo "os=$PRETTY_NAME"
         echo "kernel=$(uname -r) ($(uname -m))"
@@ -172,44 +170,54 @@ extension DashboardStore {
         free -m 2>/dev/null | awk 'NR==2 {printf "memory=%d MiB used of %d MiB\\n", $3, $2}'
         echo "uptime=$(uptime 2>/dev/null | sed 's/.*up[[:space:]]*//; s/,[[:space:]]*[0-9]*[[:space:]]*users.*//; s/,[[:space:]]*load.*//')"
         """
-        GuestShellRunner.run(script: script, connect: connect) { [weak self] output in
-            DispatchQueue.main.async {
-                guard let self, let output else { return }
-                var info: [String: String] = [:]
-                for line in output.split(separator: "\n") {
-                    guard let equals = line.firstIndex(of: "=") else { continue }
-                    let key = String(line[..<equals])
-                    let value = String(line[line.index(after: equals)...]).trimmingCharacters(in: .whitespaces)
-                    if !value.isEmpty { info[key] = value }
-                }
-                self.baseSystem = info
+        GuestShellRunner.run(script: script, connect: connect, completion: fromLocalVM { store, output in
+            guard let output else { return }
+            var info: [String: String] = [:]
+            for line in output.split(separator: "\n") {
+                guard let equals = line.firstIndex(of: "=") else { continue }
+                let key = String(line[..<equals])
+                let value = String(line[line.index(after: equals)...]).trimmingCharacters(in: .whitespaces)
+                if !value.isEmpty { info[key] = value }
             }
-        }
+            store.baseSystem = info
+        })
     }
 
     // MARK: - Engine config (daemon.json inside the guest)
 
     func loadEngineConfig() {
-        guard let connect = shellProvider() else {
-            engineConfigText = ""
-            engineStatus = "Engine offline"
+        guard let connect = localShellProvider() else {
+            engineStatus = localEngine.unavailableMessage
             return
         }
         engineStatus = "Loading…"
         GuestShellRunner.run(
             script: "cat /etc/docker/daemon.json 2>/dev/null || echo '{}'",
-            connect: connect
-        ) { [weak self] output in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.engineConfigText = output?.isEmpty == false ? output! : "{}"
-                self.engineStatus = output == nil ? "Could not read daemon.json" : ""
+            connect: connect,
+            completion: fromLocalVM { store, output in
+                // No answer is not an empty file: applying "{}" over a
+                // config nobody could read would wipe it.
+                guard let output else {
+                    store.engineStatus = "Could not read daemon.json"
+                    return
+                }
+                store.engineConfigText = output.isEmpty ? "{}" : output
+                store.loadedEngineConfig = store.engineConfigText
+                store.engineStatus = ""
             }
-        }
+        )
+    }
+
+    /// The text is what the VM has, or an edit of it, and there is a VM.
+    var canApplyEngineConfig: Bool {
+        localEngine.vmRuns && (loadedEngineConfig != nil || engineConfigText != "{}")
     }
 
     func applyEngineConfig() {
-        guard let connect = shellProvider() else { return }
+        guard canApplyEngineConfig, let connect = localShellProvider() else {
+            engineStatus = localEngine.vmRuns ? "Reload daemon.json first." : localEngine.unavailableMessage
+            return
+        }
         let text = engineConfigText
         guard let data = text.data(using: .utf8),
               (try? JSONSerialization.jsonObject(with: data)) is [String: Any] else {
@@ -224,11 +232,10 @@ extension DashboardStore {
         sleep 2
         rc-service docker status | head -n1
         """
-        GuestShellRunner.run(script: script, connect: connect) { [weak self] output in
-            DispatchQueue.main.async {
-                self?.engineStatus = output.map { "daemon.json applied — \($0)" } ?? "Apply failed (see console.log)"
-                self?.refreshAll()
-            }
-        }
+        GuestShellRunner.run(script: script, connect: connect, completion: fromLocalVM { store, output in
+            if output != nil { store.loadedEngineConfig = text }
+            store.engineStatus = output.map { "daemon.json applied — \($0)" } ?? "Apply failed (see console.log)"
+            if store.environments.isLocal { store.refreshAll() }
+        })
     }
 }

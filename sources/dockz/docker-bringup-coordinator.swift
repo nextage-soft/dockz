@@ -12,9 +12,16 @@ final class DockerBringupCoordinator {
     private var api: DockerAPIClient?
     private let forwarder: PortForwarder
     private var pingTimer: Timer?
+    /// When the ping now waiting for an answer was sent. The vsock request
+    /// has no timeout of its own, so one that never answers stops counting
+    /// after `pingGiveUp` and the next tick asks again.
+    private var pingSentAt: Date?
     private var reconcileTimer: Timer?
     private var reconcileDebounce: Timer?
     private var stopped = false
+    /// When bring-up began (the VM was already running), so the log shows how
+    /// long the engine took to answer on each start.
+    private var startedAt = Date()
 
     private(set) var dockerReady = false
     private(set) var guestIP: String?
@@ -31,6 +38,7 @@ final class DockerBringupCoordinator {
     }
 
     func start() {
+        startedAt = Date()
         let connect = vm.vsockConnector()
         api = DockerAPIClient(endpoint: .vsock(connect))
 
@@ -62,7 +70,10 @@ final class DockerBringupCoordinator {
             }
         }
 
-        pingTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        // The engine answers about 3 s after the guest kernel starts: polling
+        // every 2 s added up to 2 s to every VM start. A ping is one vsock
+        // round trip, and only one is in flight at a time.
+        pingTimer = Timer.scheduledTimer(withTimeInterval: Self.readinessPollInterval, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.pollDockerReady() }
         }
         pollDockerReady()
@@ -85,17 +96,28 @@ final class DockerBringupCoordinator {
 
     // MARK: - Readiness
 
+    static let readinessPollInterval: TimeInterval = 0.25
+    static let pingGiveUp: TimeInterval = 2
+
     private func pollDockerReady() {
-        guard !stopped, !dockerReady else { return }
-        api?.ping { [weak self] ok in
-            guard ok else { return }
-            DispatchQueue.main.async { self?.becameReady() }
+        guard !stopped, !dockerReady, let api else { return }
+        if let sent = pingSentAt, Date().timeIntervalSince(sent) < Self.pingGiveUp { return }
+        let sent = Date()
+        pingSentAt = sent
+        api.ping { [weak self] ok in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if self.pingSentAt == sent { self.pingSentAt = nil }
+                if ok { self.becameReady() }
+            }
         }
     }
 
     private func becameReady() {
         guard !dockerReady, !stopped else { return }
         dockerReady = true
+        HostLog.write(String(format: "docker engine answered %.2fs after bring-up began",
+                             Date().timeIntervalSince(startedAt)))
         pingTimer?.invalidate()
         pingTimer = nil
         DockerContextInstaller.ensureContext(socketPath: paths.dockerSocket.path)

@@ -24,6 +24,9 @@ struct ContainerOverviewCards: View {
                     portsCard
                     labelsCard
                 }
+                if store.environments.isLocal {
+                    ContainerSharingCard(extensions: store.extensions, container: container)
+                }
                 networksCard
             }
             .padding(12)

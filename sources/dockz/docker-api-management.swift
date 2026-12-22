@@ -13,11 +13,14 @@ extension DockerAPIClient {
         }
     }
 
-    private func listJSON(_ path: String, completion: @escaping ([[String: Any]]) -> Void) {
+    /// Every list is nil when the engine did not answer, so no caller takes
+    /// "no answer" for "nothing there": one that removes things for what is
+    /// missing, or a page that would say "No containers yet".
+    func listJSON(_ path: String, completion: @escaping ([[String: Any]]?) -> Void) {
         requestData(method: "GET", path: path) { result in
             guard case .success(let response) = result, response.status == 200,
                   let array = try? JSONSerialization.jsonObject(with: response.body) as? [[String: Any]] else {
-                completion([])
+                completion(nil)
                 return
             }
             completion(array)
@@ -26,23 +29,42 @@ extension DockerAPIClient {
 
     // MARK: - Listing
 
-    func listAllContainers(completion: @escaping ([ContainerSummary]) -> Void) {
-        listJSON("/containers/json?all=true") { completion($0.compactMap(ContainerSummary.init)) }
+    func listAllContainers(completion: @escaping ([ContainerSummary]?) -> Void) {
+        listJSON("/containers/json?all=true") { completion($0?.compactMap(ContainerSummary.init)) }
     }
 
-    func listImages(completion: @escaping ([ImageSummary]) -> Void) {
-        listJSON("/images/json") { completion($0.compactMap(ImageSummary.init)) }
+    func listImages(completion: @escaping ([ImageSummary]?) -> Void) {
+        listJSON("/images/json") { completion($0?.compactMap(ImageSummary.init)) }
     }
 
-    func listVolumes(completion: @escaping ([VolumeSummary]) -> Void) {
+    enum ImageLabelsAnswer: Equatable {
+        case labels([String: String])
+        /// The engine has no such image (any more).
+        case gone
+        case noAnswer
+    }
+
+    /// The labels an image itself carries.
+    func imageLabels(id: String, completion: @escaping (ImageLabelsAnswer) -> Void) {
+        requestData(method: "GET", path: "/images/\(id)/json") { result in
+            guard case .success(let response) = result else { return completion(.noAnswer) }
+            if response.status == 404 { return completion(.gone) }
+            guard response.status == 200,
+                  let object = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any]
+            else { return completion(.noAnswer) }
+            completion(.labels((object["Config"] as? [String: Any])?["Labels"] as? [String: String] ?? [:]))
+        }
+    }
+
+    func listVolumes(completion: @escaping ([VolumeSummary]?) -> Void) {
         requestData(method: "GET", path: "/volumes") { result in
             guard case .success(let response) = result, response.status == 200,
-                  let object = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any],
-                  let volumes = object["Volumes"] as? [[String: Any]] else {
-                completion([])
+                  let object = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any] else {
+                completion(nil)
                 return
             }
-            completion(volumes.compactMap(VolumeSummary.init))
+            // An engine without volumes answers with null.
+            completion((object["Volumes"] as? [[String: Any]] ?? []).compactMap(VolumeSummary.init))
         }
     }
 

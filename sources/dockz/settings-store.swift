@@ -10,6 +10,9 @@ struct DockzSettings: Codable {
     var enableRosetta: Bool = true
     /// IANA zone for the VM; empty = follow this Mac.
     var timeZone: String = ""
+    /// Re-attach a VM's NAT network when it loses the internet while the Mac
+    /// has it (vm-network-watchdog.swift). Applies live, no VM restart.
+    var autoRepairNetwork: Bool = true
 
     init() {}
 
@@ -21,6 +24,7 @@ struct DockzSettings: Codable {
         shareHomeDirectory = try container.decodeIfPresent(Bool.self, forKey: .shareHomeDirectory) ?? true
         enableRosetta = try container.decodeIfPresent(Bool.self, forKey: .enableRosetta) ?? true
         timeZone = try container.decodeIfPresent(String.self, forKey: .timeZone) ?? ""
+        autoRepairNetwork = try container.decodeIfPresent(Bool.self, forKey: .autoRepairNetwork) ?? true
     }
 
     static func load(from paths: DockzPaths) -> DockzSettings {

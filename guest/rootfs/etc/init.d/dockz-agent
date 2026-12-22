@@ -1,6 +1,6 @@
 #!/sbin/openrc-run
 
-description="Dockz vsock agents: docker socket proxy (2375), IP report (2376), poweroff (2377), debug shell (2378), published ports (2379)"
+description="Dockz vsock agents: docker socket proxy (2375), IP report (2376), poweroff (2377), debug shell (2378), published ports (2379), extension install (2381)"
 
 depend() {
     need localmount
@@ -41,12 +41,31 @@ start() {
         --pidfile /run/dockz-ports.pid \
         --exec /usr/bin/socat -- $RELAY_OPTS \
         VSOCK-LISTEN:2379,reuseaddr,fork EXEC:/usr/local/bin/dockz-port-connect
+    # Extension artifacts (dockz-ext-receive). Request/response like the
+    # shell: the receiver answers one line and exits, so the default -t holds.
+    start-stop-daemon --start --background --make-pidfile \
+        --pidfile /run/dockz-ext-receive.pid \
+        --exec /usr/bin/socat -- \
+        VSOCK-LISTEN:2381,reuseaddr,fork EXEC:/usr/local/bin/dockz-ext-receive
     eend $?
 }
 
+# Each listener forks one socat per connection, and stopping the listener
+# leaves those children running. On shutdown that kept the host's open Docker
+# connections (its event stream) alive, so dockerd waited its full 5 s HTTP
+# shutdown timeout before exiting (measured 2026-12-21: "Daemon shutdown
+# complete" at 53.61, "Error shutting down http server" at 58.61). When the
+# system is going down the children are stopped first, by parent PID: once the
+# listener is gone they belong to init and cannot be told apart from anything
+# else. A plain restart (a live sync of a new agent) keeps them, so open
+# forwarded connections, such as a database client on localhost, carry on.
 stop() {
     ebegin "Stopping dockz vsock agents"
-    for name in proxy ip power shell ports; do
+    for name in proxy ip power shell ports ext-receive; do
+        pid=$(cat "/run/dockz-$name.pid" 2>/dev/null)
+        if yesno "$RC_GOINGDOWN"; then
+            case $pid in ''|*[!0-9]*) ;; *) pkill -TERM -P "$pid" 2>/dev/null ;; esac
+        fi
         start-stop-daemon --stop --pidfile "/run/dockz-$name.pid" 2>/dev/null || true
     done
     eend 0

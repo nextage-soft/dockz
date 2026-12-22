@@ -11,6 +11,7 @@ struct DashboardRootView: View {
         case images = "Images"
         case volumes = "Volumes"
         case networks = "Networks"
+        case extensions = "Extensions"
         case machines = "Machines"
         case registries = "Registries"
         case environments = "Environments"
@@ -26,6 +27,7 @@ struct DashboardRootView: View {
             case .images: return "square.stack.3d.up"
             case .volumes: return "externaldrive"
             case .networks: return "network"
+            case .extensions: return "puzzlepiece.extension"
             case .machines: return "desktopcomputer"
             case .registries: return "key"
             case .environments: return "server.rack"
@@ -59,7 +61,10 @@ struct DashboardRootView: View {
             }
             // Immediate feedback for Stop/Start/Restart: cover the window while
             // the VM transitions instead of leaving a stale dashboard in place.
-            if let transition = store.vmTransitionLabel {
+            // With another engine shown, only Settings (snapshots, restart)
+            // touches the VM: the rest stays usable.
+            if environments.isLocal || selection == .settings,
+               let transition = store.localEngine.transitionLabel {
                 vmTransitionOverlay(transition)
             }
         }
@@ -86,6 +91,7 @@ struct DashboardRootView: View {
         } message: {
             Text(store.lastError ?? "")
         }
+        .modifier(SharePromptAlert(extensions: store.extensions))
         .onAppear {
             store.startAutoRefresh()
             store.loadStackFiles()
@@ -199,6 +205,9 @@ struct DashboardRootView: View {
             HStack(spacing: 8) {
                 Image(systemName: section.icon)
                     .frame(width: 18)
+                    .overlay(alignment: .topTrailing) {
+                        if section == .extensions { ExtensionUpdateDot(extensions: store.extensions) }
+                    }
                 if !sidebarCollapsed {
                     Text(section.rawValue)
                     Spacer()
@@ -226,15 +235,13 @@ struct DashboardRootView: View {
 
     @ViewBuilder
     private var sidebarFooter: some View {
-        let stateLabel = store.vmDisplayState
-        let statusColor: Color = stateLabel == "Running"
-            ? .green
-            : (stateLabel.hasSuffix("…") ? .orange : .secondary)
+        let state = store.localEngine
+        let statusColor: Color = state.isReady ? .green : (state.canStart ? .secondary : .orange)
 
         if sidebarCollapsed {
             VStack(spacing: 12) {
                 Circle().fill(statusColor).frame(width: 8, height: 8)
-                    .help("DockZ VM: \(stateLabel)")
+                    .help("DockZ VM: \(state.label)")
                 Button {
                     store.refreshAll()
                 } label: {
@@ -242,7 +249,7 @@ struct DashboardRootView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Refresh all")
-                vmPowerButton(stateLabel: stateLabel)
+                vmPowerButton(state)
             }
             .frame(maxWidth: .infinity)
             .padding(.vertical, 8)
@@ -251,9 +258,7 @@ struct DashboardRootView: View {
                 Circle().fill(statusColor).frame(width: 8, height: 8)
                 VStack(alignment: .leading, spacing: 0) {
                     Text("DockZ VM").font(.caption.weight(.semibold))
-                    Text(stateLabel == "Running"
-                         ? (store.engineReady ? "Engine running" : "Engine starting…")
-                         : stateLabel)
+                    Text(state.label)
                         .font(.caption2)
                         .foregroundStyle(.secondary)
                 }
@@ -265,7 +270,7 @@ struct DashboardRootView: View {
                 }
                 .buttonStyle(.borderless)
                 .help("Refresh all")
-                vmPowerButton(stateLabel: stateLabel)
+                vmPowerButton(state)
             }
             .padding(8)
             .background(RoundedRectangle(cornerRadius: 8).fill(Color.primary.opacity(0.05)))
@@ -273,8 +278,8 @@ struct DashboardRootView: View {
     }
 
     @ViewBuilder
-    private func vmPowerButton(stateLabel: String) -> some View {
-        if stateLabel == "Running" {
+    private func vmPowerButton(_ state: LocalEngineState) -> some View {
+        if state.canStop {
             Button {
                 store.hostActions?.stopVM()
             } label: {
@@ -282,7 +287,7 @@ struct DashboardRootView: View {
             }
             .buttonStyle(.borderless)
             .help("Stop VM")
-        } else if stateLabel == "Stopped" || stateLabel == "Failed" {
+        } else if state.canStart {
             Button {
                 store.hostActions?.startVM()
             } label: {
@@ -311,8 +316,36 @@ struct DashboardRootView: View {
 
     // MARK: - Detail
 
-    @ViewBuilder
+    /// The page stays mounted under its cover, so text typed in one of its
+    /// forms survives the VM stopping.
     private var detailView: some View {
+        let cover = Self.list(for: selection).flatMap(store.engineCover(for:))
+        return page
+            .opacity(cover == nil ? 1 : 0)
+            .allowsHitTesting(cover == nil)
+            .accessibilityHidden(cover != nil)
+            .overlay {
+                if let cover {
+                    EngineCoverView(cover: cover, start: { store.hostActions?.startVM() },
+                                    retry: { store.retryEngine() })
+                }
+            }
+    }
+
+    /// The engine list a page is built on, nil for pages that need no engine.
+    /// Every page that shows or changes the engine must be named here.
+    static func list(for section: Section) -> DashboardStore.EngineList? {
+        switch section {
+        case .monitor, .containers, .stacks: return .containers
+        case .images: return .images
+        case .volumes: return .volumes
+        case .networks: return .networks
+        case .extensions, .machines, .registries, .environments, .settings: return nil
+        }
+    }
+
+    @ViewBuilder
+    private var page: some View {
         switch selection {
         case .monitor: MonitorView(store: store)
         case .containers:
@@ -325,8 +358,9 @@ struct DashboardRootView: View {
         case .images: ImagesListView(store: store)
         case .volumes: VolumesListView(store: store)
         case .networks: NetworksListView(store: store)
-        case .machines where !environments.isLocal:
+        case .extensions where !environments.isLocal, .machines where !environments.isLocal:
             localOnlyPlaceholder(selection)
+        case .extensions: ExtensionsListView(store: store)
         case .machines: MachinesListView(store: store)
         case .registries: RegistriesListView(store: store)
         case .environments: EnvironmentManagerView(store: store)
@@ -334,7 +368,8 @@ struct DashboardRootView: View {
         }
     }
 
-    /// Machines are VMs on this Mac — they don't exist for a remote engine.
+    /// Machines are VMs on this Mac and extensions run in its Docker VM —
+    /// neither exists for a remote engine.
     private func localOnlyPlaceholder(_ section: Section) -> some View {
         VStack(spacing: 10) {
             Image(systemName: section.icon).font(.largeTitle).foregroundStyle(.tertiary)
@@ -349,6 +384,8 @@ struct DashboardRootView: View {
     }
 
     private func count(for section: Section) -> Int? {
+        // A number only when the engine gave one.
+        if let list = Self.list(for: section), store.engineCover(for: list) != nil { return nil }
         switch section {
         case .monitor: return nil
         case .containers: return store.containers.count
@@ -356,6 +393,9 @@ struct DashboardRootView: View {
         case .images: return store.images.count
         case .volumes: return store.volumes.count
         case .networks: return store.networks.count
+        case .extensions:
+            let installed = store.extensions.config.installed.count
+            return installed == 0 ? nil : installed
         case .machines: return store.machineManager.machines.isEmpty ? nil : store.machineManager.machines.count
         case .registries: return store.registries.entries.isEmpty ? nil : store.registries.entries.count
         case .environments: return environments.environments.isEmpty ? nil : environments.environments.count

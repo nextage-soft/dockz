@@ -1,0 +1,159 @@
+#!/bin/sh
+# Fences a network interface an extension adds to the VM (tailscale0):
+#   - nothing that arrives on it reaches a container, except replies to
+#     connections made from inside (that includes ports Docker publishes)
+#   - nothing that arrives on it reaches the VM, except replies and the TCP
+#     ports listed as tcp/<port> (where the extension's own proxy, tailscale
+#     serve, listens in kernel networking mode)
+#   - only the listed container addresses send out through it
+#   - the VM itself and host-network containers send out only with "host"
+#
+#   dockz-ext-fence <interface> [host] [ipv4 ...] [tcp/<port> ...]   apply, safe to repeat
+#   dockz-ext-fence --reapply <interface>   the last list again (none after boot)
+#   dockz-ext-fence --check <interface>     prints "ok" when every hook is in place
+#   dockz-ext-fence --remove <interface>
+#
+# Each table is replaced in one iptables-restore, so there is no moment
+# without rules. The forward chain hangs off DOCKER-USER, which Docker runs
+# before its own accept rules and never rewrites. At boot this can run
+# before dockerd made DOCKER-USER: it is made here, and Docker keeps it.
+# (Hooking FORWARD instead put the fence after Docker's accepts once Docker
+# started: published ports were open to the tailnet, 2026-12-21.)
+# Prints DOCKZ-FENCE-OK.
+set -u
+
+fail() {
+    echo "DOCKZ-FENCE-ERR $1"
+    exit 1
+}
+
+valid_interface() {
+    case $1 in ""|*[!a-z0-9]*) return 1 ;; esac
+    [ ${#1} -le 15 ]
+}
+
+jump() { # <tool> <from> <to>: once, at the top
+    $1 -C "$2" -j "$3" 2>/dev/null || $1 -I "$2" 1 -j "$3"
+}
+
+unjump() { # <tool> <from> <to>: every copy
+    while $1 -D "$2" -j "$3" 2>/dev/null; do :; done
+}
+
+first_rule() { # <tool> <chain>
+    $1 -S "$2" 2>/dev/null | sed -n '2p'
+}
+
+# The last applied list, kept on tmpfs: a service restart keeps it, a boot
+# starts from nothing allowed until the host applies its list again.
+saved=${DOCKZ_FENCE_STATE:-/run/dockz-fence}
+
+case "${1:-}" in
+--reapply)
+    iface=${2:-}
+    valid_interface "$iface" || fail "bad interface"
+    # shellcheck disable=SC2046
+    set -- "$iface" $(cat "$saved/$iface" 2>/dev/null)
+    ;;
+--check)
+    iface=${2:-}
+    valid_interface "$iface" || fail "bad interface"
+    for tool in iptables ip6tables; do
+        command -v $tool >/dev/null 2>&1 || continue
+        [ "$(first_rule $tool FORWARD)" = "-A FORWARD -j DOCKER-USER" ] &&
+            [ "$(first_rule $tool DOCKER-USER)" = "-A DOCKER-USER -j DOCKZ-FWD-$iface" ] &&
+            [ "$(first_rule $tool INPUT)" = "-A INPUT -j DOCKZ-IN-$iface" ] &&
+            $tool -C OUTPUT -j "DOCKZ-OUT-$iface" 2>/dev/null || { echo broken; exit 0; }
+    done
+    echo ok
+    exit 0
+    ;;
+--remove)
+    iface=${2:-}
+    valid_interface "$iface" || fail "bad interface"
+    for tool in iptables ip6tables; do
+        command -v $tool >/dev/null 2>&1 || continue
+        for pair in "DOCKER-USER FWD" "FORWARD FWD" "INPUT IN" "OUTPUT OUT"; do
+            set -- $pair
+            unjump $tool "$1" "DOCKZ-$2-$iface"
+        done
+        for kind in FWD IN OUT; do
+            $tool -F "DOCKZ-$kind-$iface" 2>/dev/null
+            $tool -X "DOCKZ-$kind-$iface" 2>/dev/null
+        done
+    done
+    rm -f "$saved/$iface"
+    echo DOCKZ-FENCE-OK
+    exit 0
+    ;;
+esac
+
+iface=${1:-}
+valid_interface "$iface" || fail "bad interface"
+shift
+host=no
+addresses=""
+ports=""
+for value in "$@"; do
+    case $value in
+    host) host=yes ;;
+    tcp/*)
+        port=${value#tcp/}
+        case $port in ""|*[!0-9]*) fail "bad port" ;; esac
+        [ ${#port} -le 5 ] && [ "$port" -ge 1 ] && [ "$port" -le 65535 ] || fail "bad port"
+        ports="$ports $port"
+        ;;
+    *)
+        case $value in ""|*[!0-9.]*) fail "bad address" ;; esac
+        [ ${#value} -le 15 ] || fail "bad address"
+        addresses="$addresses $value"
+        ;;
+    esac
+done
+
+rules() { # <family 4|6>
+    fwd="DOCKZ-FWD-$iface" in="DOCKZ-IN-$iface" out="DOCKZ-OUT-$iface"
+    echo "*filter"
+    echo ":$fwd - [0:0]"
+    echo ":$in - [0:0]"
+    echo ":$out - [0:0]"
+    echo "-A $fwd -i $iface -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN"
+    echo "-A $fwd -i $iface -j DROP"
+    if [ "$1" = 4 ]; then
+        for address in $addresses; do
+            echo "-A $fwd -o $iface -s $address/32 -j RETURN"
+        done
+    fi
+    echo "-A $fwd -o $iface -j REJECT"
+    echo "-A $in -i $iface -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN"
+    for port in $ports; do
+        echo "-A $in -i $iface -p tcp -m tcp --dport $port -j RETURN"
+    done
+    echo "-A $in -i $iface -j DROP"
+    [ "$host" = yes ] || echo "-A $out -o $iface -j REJECT"
+    echo "COMMIT"
+}
+
+for family in 4 6; do
+    if [ $family = 4 ]; then tool=iptables; else tool=ip6tables; fi
+    command -v $tool >/dev/null 2>&1 || continue
+    rules $family | $tool-restore --noflush || fail "$tool-restore failed"
+    $tool -N DOCKER-USER 2>/dev/null
+    # An older fence hooked FORWARD directly.
+    unjump $tool FORWARD "DOCKZ-FWD-$iface"
+    if [ "$(first_rule $tool FORWARD)" != "-A FORWARD -j DOCKER-USER" ]; then
+        unjump $tool FORWARD DOCKER-USER
+        $tool -I FORWARD 1 -j DOCKER-USER || fail "cannot hook FORWARD"
+    fi
+    if [ "$(first_rule $tool DOCKER-USER)" != "-A DOCKER-USER -j DOCKZ-FWD-$iface" ]; then
+        unjump $tool DOCKER-USER "DOCKZ-FWD-$iface"
+        $tool -I DOCKER-USER 1 -j "DOCKZ-FWD-$iface" || fail "cannot hook DOCKER-USER"
+    fi
+    if [ "$(first_rule $tool INPUT)" != "-A INPUT -j DOCKZ-IN-$iface" ]; then
+        unjump $tool INPUT "DOCKZ-IN-$iface"
+        $tool -I INPUT 1 -j "DOCKZ-IN-$iface" || fail "cannot hook INPUT"
+    fi
+    jump $tool OUTPUT "DOCKZ-OUT-$iface" || fail "cannot hook OUTPUT"
+done
+mkdir -p "$saved" && echo "$*" > "$saved/$iface"
+echo DOCKZ-FENCE-OK

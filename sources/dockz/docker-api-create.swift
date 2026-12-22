@@ -170,15 +170,8 @@ extension DockerAPIClient {
 
     // MARK: - Networks
 
-    func listNetworks(completion: @escaping ([NetworkSummary]) -> Void) {
-        requestData(method: "GET", path: "/networks") { result in
-            guard case .success(let response) = result, response.status == 200,
-                  let array = try? JSONSerialization.jsonObject(with: response.body) as? [[String: Any]] else {
-                completion([])
-                return
-            }
-            completion(array.compactMap(NetworkSummary.init))
-        }
+    func listNetworks(completion: @escaping ([NetworkSummary]?) -> Void) {
+        listJSON("/networks") { completion($0?.compactMap(NetworkSummary.init)) }
     }
 
     func createNetwork(name: String, completion: @escaping (String?) -> Void) {

@@ -82,35 +82,14 @@ final class RegistryStore: ObservableObject {
     // MARK: - Keychain
 
     static func password(server: String, username: String) -> String? {
-        var query = baseQuery(server: server, username: username)
-        query[kSecReturnData as String] = true
-        query[kSecMatchLimit as String] = kSecMatchLimitOne
-        var result: AnyObject?
-        guard SecItemCopyMatching(query as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        KeychainSecrets.read(service: keychainService, account: "\(server)|\(username)")
     }
 
     static func setPassword(_ password: String, server: String, username: String) {
-        let data = Data(password.utf8)
-        var query = baseQuery(server: server, username: username)
-        let update: [String: Any] = [kSecValueData as String: data]
-        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-        if status == errSecItemNotFound {
-            query[kSecValueData as String] = data
-            SecItemAdd(query as CFDictionary, nil)
-        }
+        KeychainSecrets.write(password, service: keychainService, account: "\(server)|\(username)")
     }
 
     static func deletePassword(server: String, username: String) {
-        SecItemDelete(baseQuery(server: server, username: username) as CFDictionary)
-    }
-
-    private static func baseQuery(server: String, username: String) -> [String: Any] {
-        [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: keychainService,
-            kSecAttrAccount as String: "\(server)|\(username)",
-        ]
+        KeychainSecrets.delete(service: keychainService, account: "\(server)|\(username)")
     }
 }

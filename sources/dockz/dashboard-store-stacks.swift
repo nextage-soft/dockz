@@ -89,6 +89,7 @@ extension DashboardStore {
     /// Saves editor-authored YAML into the app-managed stacks folder and
     /// deploys it. Existing stacks keep their own compose path.
     func deployStackFromEditor(name: String, yaml: String, existingPath: String?) {
+        guard requireAPI() != nil else { return }
         let path: String
         if let existingPath {
             path = existingPath
@@ -120,12 +121,13 @@ extension DashboardStore {
     }
 
     private func runCompose(title: String, arguments: [String]) {
-        guard !composeRunning else { return }
+        guard !composeRunning, requireAPI() != nil else { return }
         guard let docker = DockerCLI.resolve() else {
             lastError = "Docker CLI not found. Install it from Settings → Docker CLI."
             return
         }
         composeRunning = true
+        showComposeOutput = true
         composeTitle = title
         composeOutput = "$ docker \(arguments.joined(separator: " "))\n\n"
 

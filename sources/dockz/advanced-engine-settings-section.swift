@@ -30,7 +30,7 @@ struct AdvancedEngineSettingsSection: View {
                         Spacer()
                         Button("Reload") { store.loadEngineConfig() }
                         Button("Validate & Apply") { store.applyEngineConfig() }
-                            .disabled(!store.engineReady)
+                            .disabled(!store.canApplyEngineConfig)
                     }
                     Text("Applying restarts dockerd — running containers will restart.")
                         .font(.caption)

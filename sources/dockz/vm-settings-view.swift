@@ -9,6 +9,7 @@ struct VMSettingsView: View {
     @State private var diskLimitGB = 64.0
     @State private var shareHome = true
     @State private var enableRosetta = true
+    @State private var autoRepairNetwork = true
     @State private var loaded = false
     @State private var snapshotName = ""
     @State private var snapshotRefresh = 0
@@ -100,6 +101,14 @@ struct VMSettingsView: View {
                 Toggle("Share home directory (virtiofs bind mounts)", isOn: $shareHome)
                 Toggle("Rosetta (run linux/amd64 images)", isOn: $enableRosetta)
                 TimeZoneSettingRow(store: store)
+                Toggle("Reconnect the VM's network when it loses the internet", isOn: $autoRepairNetwork)
+                    .onChange(of: autoRepairNetwork) { enabled in
+                        // loadCurrent() sets the saved value; only a user flip is saved.
+                        guard loaded, enabled != store.hostActions?.currentSettings().autoRepairNetwork else { return }
+                        store.hostActions?.setNetworkAutoRepair(enabled)
+                    }
+                Text("When the Mac switches networks or a VPN reconnects, a VM can keep using the old route. DockZ checks and re-attaches the VM's network without a restart. Applies right away.")
+                    .font(.caption).foregroundStyle(.secondary)
                 Toggle("Start DockZ at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { enabled in
                         do {
@@ -120,14 +129,14 @@ struct VMSettingsView: View {
             DockerCLISettingsSection(store: store)
             Section {
                 HStack {
-                    Text("VM: \(store.vmDisplayState)")
+                    Text("VM: \(store.localEngine.label)")
                         .foregroundStyle(.secondary)
                     Spacer()
                     Button("Apply & Restart VM") {
                         if diskShrinkPending { confirmShrink = true } else { apply() }
                     }
                     .keyboardShortcut(.defaultAction)
-                    .disabled(store.diskMaintenance != nil)
+                    .disabled(store.localEngine.isInMaintenance)
                 }
                 Text("Changes take effect after the VM restarts. Running containers will stop.")
                     .font(.caption)
@@ -232,9 +241,12 @@ struct VMSettingsView: View {
             Text("Running containers stop. A safety copy of the disk is kept until the shrink succeeds; if your data does not fit in \(Int(diskLimitGB)) GB, the disk is left as it is.")
         }
         // A failed shrink sets the limit back to the disk's real size; show it.
-        .onChange(of: store.diskMaintenance) { maintenance in
-            guard maintenance == nil, let settings = store.hostActions?.currentSettings() else { return }
+        .onChange(of: store.localEngine.isInMaintenance) { maintenance in
+            guard !maintenance, let settings = store.hostActions?.currentSettings() else { return }
             diskLimitGB = Double(settings.diskLimitGB)
+        }
+        .onChange(of: store.localEngine.isReady) { ready in
+            if ready { store.loadBaseSystemInfo() }
         }
         .onAppear {
             loadCurrent()
@@ -270,7 +282,7 @@ struct VMSettingsView: View {
                         Label("Reclaim Free Space", systemImage: "arrow.down.right.and.arrow.up.left")
                     }
                 }
-                .disabled(store.reclaimBusy || !store.engineReady)
+                .disabled(store.reclaimBusy || !store.localEngine.isReady)
                 Button {
                     showCleanup = true
                 } label: {
@@ -359,7 +371,7 @@ struct VMSettingsView: View {
 
     private func baseSystemRow(_ label: String, key: String, icon: String) -> some View {
         LabeledContent {
-            Text(store.baseSystem[key] ?? (store.engineReady ? "…" : "—"))
+            Text(store.baseSystem[key] ?? (store.localEngine.isReady ? "…" : "—"))
                 .foregroundStyle(.primary)
                 .textSelection(.enabled)
         } label: {
@@ -383,6 +395,7 @@ struct VMSettingsView: View {
         diskLimitGB = Double(settings.diskLimitGB)
         shareHome = settings.shareHomeDirectory
         enableRosetta = settings.enableRosetta
+        autoRepairNetwork = settings.autoRepairNetwork
     }
 
     private func apply() {

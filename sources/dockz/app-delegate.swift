@@ -12,6 +12,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var bringup: DockerBringupCoordinator?
     /// Keeps every running guest's clock on the Mac's (see guest-clock-sync.swift).
     private var clockSync: GuestClockSyncScheduler?
+    private var networkWatchdog: VMNetworkWatchdog?
     private var display = StatusMenuController.DisplayState()
     private let dashboardStore = DashboardStore()
     private var dashboardController: DashboardWindowController?
@@ -55,10 +56,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings = DockzSettings.load(from: paths)
         configureDashboardStore()
         startClockSync()
+        startNetworkWatchdog()
         MainMenuBuilder.install(delegate: self)
 
         menuController = StatusMenuController(actions: .init(
             openDashboard: { [weak self] in self?.openDashboard() },
+            openExtensions: { [weak self] in self?.openDashboardExtensions() },
             startVM: { [weak self] in self?.startVM() },
             stopVM: { [weak self] in self?.vmController?.stop() },
             useDockerContext: { DockerContextInstaller.useContext() },
@@ -72,6 +75,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             quit: { NSApp.terminate(nil) }
         ))
+        menuController?.extensionSummary = { [weak dashboardStore] in dashboardStore?.extensions.menuSummary ?? .init() }
 
         display.rosettaAvailable = VZLinuxRosettaDirectoryShare.availability == .installed
         display.diskImageMissing = !paths.diskImageExists
@@ -160,6 +164,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         ensureDiskLimit()
         let controller = VMController(paths: paths, settings: settings)
         controller.onStateChange = { [weak self] state in self?.vmStateChanged(state) }
+        controller.onNetworkAttachmentLost = { [weak self] in
+            self?.networkWatchdog?.attachmentLost(name: Self.dockerVMWatchdogName)
+        }
         vmController = controller
         controller.start()
     }
@@ -250,6 +257,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             engineWatchdog.start(api: { [weak self] in self?.bringup?.apiClient }) { [weak self] in
                 self?.restartUnresponsiveEngine()
             }
+            // Serve keeps forwards to container addresses from before the
+            // boot, which Docker may now give to other containers: put the
+            // joins right as soon as the engine answers, not at the next tick.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+                self?.dashboardStore.extensions.syncJoins()
+            }
         }
         display.dockerReady = bringup.dockerReady
         display.guestIP = bringup.guestIP
@@ -276,6 +289,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         clockSync = scheduler
     }
 
+    private static let dockerVMWatchdogName = "Docker VM"
+
+    private func startNetworkWatchdog() {
+        let watchdog = VMNetworkWatchdog(
+            targets: { [weak self] in
+                guard let self else { return [] }
+                var targets = self.dashboardStore.machineManager.networkRepairTargets()
+                if let vmController = self.vmController, self.display.dockerReady {
+                    targets.insert(.init(name: Self.dockerVMWatchdogName,
+                                         connect: vmController.vsockConnector(),
+                                         reattach: { vmController.reattachNetwork(completion: $0) }), at: 0)
+                }
+                return targets
+            },
+            isEnabled: { [weak self] in self?.settings.autoRepairNetwork ?? false })
+        dashboardStore.machineManager.onNetworkAttachmentLost = { [weak watchdog] name in
+            watchdog?.attachmentLost(name: name)
+        }
+        watchdog.start()
+        networkWatchdog = watchdog
+    }
+
     private func pushGuestTimeZone(completion: ((String?) -> Void)?) {
         guard let connect = vmController?.vsockConnector() else {
             completion?("VM is not running")
@@ -288,25 +323,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func refreshMenu() {
         menuController?.update(display)
-        // Push the state into the dashboard too — its views must react the
-        // instant a Stop/Restart lands, not on the next poll.
-        dashboardStore.vmDisplayState = vmStateLabelText
-    }
-
-    private var vmStateLabelText: String {
-        switch display.vmState {
-        case .stopped: return "Stopped"
-        case .starting: return "Starting…"
-        case .running: return "Running"
-        case .stopping: return "Stopping…"
-        case .failed: return "Failed"
-        }
+        // The dashboard and the extensions react the instant the state
+        // changes, not on the next poll (same state again: nothing happens).
+        dashboardStore.localEngineChanged(to: display.engine)
     }
 
     // MARK: - Dashboard
 
     private func configureDashboardStore() {
-        dashboardStore.localAPIProvider = { [weak self] in self?.bringup?.apiClient }
+        // The same rule the pages follow: a VM on its way down is not asked.
+        dashboardStore.localAPIProvider = { [weak self] in
+            guard let self, self.display.engine.isReady else { return nil }
+            return self.bringup?.apiClient
+        }
         // Screen lock / sleep relocks TLS keys; don't leave the dashboard
         // pointed at an engine it can no longer reach.
         dashboardStore.environments.onSelectedEnvironmentLocked = { [weak dashboardStore] environment in
@@ -314,9 +343,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dashboardStore?.lastError = "\(environment.name) locked — select it again to unlock with Touch ID"
         }
         dashboardStore.localShellProvider = { [weak self] in
-            guard let self, self.display.vmState == .running else { return nil }
+            guard let self, self.display.engine.vmRuns else { return nil }
             return self.vmController?.vsockConnector()
         }
+        // Joined containers stay shared with no window open.
+        let extensions = dashboardStore.extensions
+        extensions.startJoinSync()
+        let notifier = SystemNotifier { [weak self] in self?.openDashboardExtensions() }
+        extensions.notify = { notifier.post(title: $0, body: $1) }
+        extensions.startUpdateChecks()
         dashboardStore.hostActions = .init(
             restartVM: { [weak self] newSettings in self?.applySettingsAndRestart(newSettings) },
             currentSettings: { [weak self] in self?.settings ?? DockzSettings() },
@@ -339,6 +374,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 // Stopped VM: saved now, applied at the next boot.
                 guard self.display.dockerReady else { return done(nil) }
                 self.pushGuestTimeZone(completion: done)
+            },
+            setNetworkAutoRepair: { [weak self] enabled in
+                guard let self else { return }
+                self.settings.autoRepairNetwork = enabled
+                self.settings.save(to: self.paths)
+                HostLog.write("network: auto-repair turned \(enabled ? "on" : "off")")
+                if enabled { self.networkWatchdog?.checkAll(.enabled) }
             }
         )
     }
@@ -348,6 +390,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dashboardController = DashboardWindowController(store: dashboardStore)
         }
         dashboardController?.present()
+    }
+
+    private func openDashboardExtensions() {
+        dashboardStore.requestedSection = .extensions
+        openDashboard()
     }
 
     @objc func openDashboardSettings() {
@@ -524,7 +571,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func setDiskMaintenance(_ text: String?) {
         display.diskMaintenance = text
-        dashboardStore.diskMaintenance = text
         refreshMenu()
     }
 

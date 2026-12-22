@@ -20,13 +20,14 @@ final class DashboardStore: ObservableObject {
         /// Saves the VM time zone ("" = follow the Mac) and applies it live;
         /// completion carries an error text or nil.
         var applyTimeZone: (String, @escaping (String?) -> Void) -> Void = { _, done in done(nil) }
+        /// Saves the network auto-repair switch and applies it live.
+        var setNetworkAutoRepair: (Bool) -> Void = { _ in }
     }
 
     @Published var containers: [ContainerSummary] = []
     @Published var images: [ImageSummary] = []
     @Published var volumes: [VolumeSummary] = []
     @Published var networks: [NetworkSummary] = []
-    @Published var engineReady = false
     @Published var busyIDs: Set<String> = []
     @Published var lastError: String?
 
@@ -53,23 +54,51 @@ final class DashboardStore: ObservableObject {
     @Published var cleanupBusy = false
     @Published var cleanupResult = ""
 
-    /// Live VM state, pushed by the AppDelegate the moment it changes.
-    /// (The pull-based `hostActions.vmStateLabel` closure only re-rendered on
-    /// the 4-second refresh timer, so Stop/Restart showed no feedback.)
-    @Published var vmDisplayState = "Stopped"
-    /// What DockZ is doing to the stopped VM's disk (shrinking it to the
-    /// limit), or nil. Pushed with vmDisplayState.
-    @Published var diskMaintenance: String?
+    /// Whether this Mac's Docker VM can be used, pushed by the AppDelegate
+    /// the moment it changes (see localEngineChanged). For what belongs to
+    /// the VM: Settings, Extensions, the sidebar's VM row.
+    @Published private(set) var localEngine: LocalEngineState = .off
+    /// Whether the engine the pages show may be asked: the local VM once it
+    /// is ready, any other environment always (it answers or fails itself).
+    var engineReady: Bool { !environments.isLocal || localEngine.isReady }
+    enum EngineList { case containers, images, volumes, networks }
+    /// The lists the shown engine has answered with since it was selected or
+    /// came up. Until one is in here, its being empty means nothing.
+    @Published private(set) var answeredLists: Set<EngineList> = []
+    /// Why the shown engine has not answered, when it was asked.
+    @Published private(set) var engineProblem: String?
+    /// Lists the shown engine was asked for and did not give, while it may
+    /// answer everything else (a proxy that allows only some requests).
+    @Published private(set) var failedLists: Set<EngineList> = []
+    /// Counts the engines shown: an answer that started under an earlier
+    /// number belongs to an engine that is gone and is dropped.
+    private(set) var engineSession = 0
+    /// The same for data of the local VM only, whatever engine is shown.
+    private(set) var localSession = 0
+    /// daemon.json as last read from the VM, nil while it is not known.
+    var loadedEngineConfig: String?
 
-    /// Full-window overlay while the VM transitions, so a Stop/Restart click
-    /// has visible effect immediately.
-    var vmTransitionLabel: String? {
-        if let diskMaintenance { return diskMaintenance }
-        switch vmDisplayState {
-        case "Starting…": return "Starting the engine…"
-        case "Stopping…": return "Stopping the engine…"
-        default: return nil
+    /// What a page built on `list` shows instead of its contents, or nil.
+    func engineCover(for list: EngineList) -> EngineCover? {
+        .make(local: environments.isLocal ? localEngine : nil, remoteName: environments.selected?.name,
+              answered: answeredLists.contains(list),
+              problem: engineProblem ?? (failedLists.contains(list) ? "It did not answer this request." : nil))
+    }
+
+    /// Asks again from a cover, which shows that it is asking.
+    func retryEngine() {
+        engineProblem = nil
+        failedLists = []
+        refreshAll()
+    }
+
+    /// Notes whether the engine gave `list`, and passes it on when it did.
+    private func received<T>(_ list: EngineList, _ answer: [T]?) -> [T]? {
+        if answer == nil { failedLists.insert(list) } else {
+            failedLists.remove(list)
+            answeredLists.insert(list)
         }
+        return answer
     }
 
     // Compose stacks
@@ -81,30 +110,6 @@ final class DashboardStore: ObservableObject {
 
     /// Set to steer the dashboard to a section (e.g. Settings… menu item).
     @Published var requestedSection: DashboardRootView.Section?
-
-    /// Opens a `docker exec -it` shell for a running container in Terminal.app.
-    func openContainerTerminal(_ container: ContainerSummary) {
-        guard let docker = DockerCLI.resolve() else {
-            lastError = "Docker CLI not found. Install it from Settings → Docker CLI."
-            return
-        }
-        var environment = currentEndpoint.cliEnvironment
-        if let configDirectory = docker.configDirectory {
-            environment["DOCKER_CONFIG"] = configDirectory
-        }
-        // Windows containers have no /bin/sh; cmd.exe ships in every Windows image.
-        let shell = engineInfo?.isWindows == true
-            ? ["cmd"]
-            : ["/bin/sh", "-c", "[ -x /bin/bash ] && exec bash || exec sh"]
-        let host = environments.selected.map { " on \($0.name)" } ?? ""
-        TerminalLauncher.launch(TerminalCommand(
-            title: container.name,
-            subtitle: "docker exec\(host) — \(container.image)",
-            executable: docker.path,
-            arguments: ["exec", "-it", container.name] + shell,
-            environment: environment
-        ))
-    }
 
     struct ImageInspectPayload: Identifiable {
         let id: String
@@ -162,19 +167,112 @@ final class DashboardStore: ObservableObject {
             }
             return
         }
-        closeDetail()
-        containers = []; images = []; volumes = []; networks = []
-        engineInfo = nil
+        dropEngineData()
+        // Their containers are on the engine being left.
+        editPayload = nil
+        duplicatePayload = nil
         lastError = nil
-        monitor.resetForEnvironmentChange()
         environments.select(id)
         if let environment = environments.selected { environments.check(environment) }
         refreshAll()
     }
+
+    /// Saves an environment's settings. When it is the one shown, its data
+    /// came from the old address and goes.
+    func saveEnvironment(_ environment: DockerEnvironment) {
+        environments.save(environment)
+        if environments.selectedID == environment.id {
+            dropEngineData()
+            refreshAll()
+        }
+        environments.check(environment)
+    }
+
+    // MARK: - Engine state
+
+    /// The local VM's state changed. Leaving "ready" drops everything read
+    /// from that engine at once, reaching it loads the pages at once.
+    func localEngineChanged(to state: LocalEngineState) {
+        guard state != localEngine else { return }
+        let wasReady = localEngine.isReady
+        localEngine = state
+        guard state.isReady != wasReady else { return }
+        if !state.isReady {
+            dropLocalVMData()
+            if environments.isLocal { dropEngineData() }
+        } else if environments.isLocal, refreshTimer != nil {
+            refreshAll()
+        }
+        extensions.engineChanged(available: state.isReady)
+    }
+
+    /// Everything read from the engine shown until now, in one place for
+    /// both ways of losing it: another environment is selected, or the
+    /// local VM stops. Text being typed in a form is the user's and stays.
+    private func dropEngineData() {
+        engineSession += 1
+        closeDetail()
+        containers = []; images = []; volumes = []; networks = []
+        answeredLists = []
+        failedLists = []
+        engineProblem = nil
+        engineInfo = nil
+        imageInspect = nil
+        busyIDs = []
+        cleanupResult = ""
+        monitor.resetForEngineChange()
+    }
+
+    /// Everything read from the local VM outside the Docker pages.
+    private func dropLocalVMData() {
+        localSession += 1
+        baseSystem = [:]
+        reclaimResult = ""
+        engineStatus = ""
+        // An edit not applied yet is kept, a plain copy of the file is not.
+        if engineConfigText == loadedEngineConfig { engineConfigText = "{}" }
+        loadedEngineConfig = nil
+    }
+
+    /// A callback for an answer of the engine shown now: it runs on the main
+    /// queue, and not at all when another engine is shown by then.
+    func fromThisEngine<T>(_ apply: @escaping (DashboardStore, T) -> Void) -> (T) -> Void {
+        let session = engineSession
+        return { [weak self] value in
+            DispatchQueue.main.async {
+                guard let self, self.engineSession == session else { return }
+                apply(self, value)
+            }
+        }
+    }
+
+    /// The same for an answer of the local VM.
+    func fromLocalVM<T>(_ apply: @escaping (DashboardStore, T) -> Void) -> (T) -> Void {
+        let session = localSession
+        return { [weak self] value in
+            DispatchQueue.main.async {
+                guard let self, self.localSession == session else { return }
+                apply(self, value)
+            }
+        }
+    }
+
     var hostActions: HostActions?
     let registries = RegistryStore()
     let machineManager = MachineManager()
     let monitor = MonitorStore()
+    /// Extensions run in the local Docker VM only.
+    lazy var extensions: ExtensionStore = {
+        let store = ExtensionStore()
+        store.shellProvider = { [weak self] in self?.localShellProvider() }
+        store.apiProvider = { [weak self] in self?.localAPIProvider() }
+        store.reportRefusal = { [weak self] in
+            guard let self else { return }
+            self.lastError = self.localEngine.unavailableMessage
+        }
+        store.showExtensionsPage = { [weak self] in self?.requestedSection = .extensions }
+        return store
+    }()
 
     /// X-Registry-Auth for pulling `imageRef`, when a registry is configured.
     func pullAuthHeader(forImageRef imageRef: String) -> String? {
@@ -231,81 +329,33 @@ final class DashboardStore: ObservableObject {
     }
 
     func refreshAll() {
-        guard let api = apiProvider() else {
-            engineReady = false
-            containers = []; images = []; volumes = []
-            return
-        }
-        engineReady = true
-        if selectedContainer != nil { reloadDetail() }
-        let shownEnvironment = environments.selectedID
-        api.engineInfo { [weak self] info, _ in
-            DispatchQueue.main.async {
-                // Ignore a late answer from the engine we just switched away from.
-                guard let self, self.environments.selectedID == shownEnvironment else { return }
-                if self.engineInfo != info { self.engineInfo = info }
-            }
-        }
-        api.listAllContainers { [weak self] list in
-            DispatchQueue.main.async { if self?.containers != list { self?.containers = list } }
-        }
-        api.listImages { [weak self] list in
-            DispatchQueue.main.async { if self?.images != list { self?.images = list } }
-        }
-        api.listVolumes { [weak self] list in
-            DispatchQueue.main.async { if self?.volumes != list { self?.volumes = list } }
-        }
-        api.listNetworks { [weak self] list in
-            DispatchQueue.main.async { if self?.networks != list { self?.networks = list } }
-        }
-    }
-
-    // MARK: - Actions
-
-    func run(busyKey: String, _ operation: (DockerAPIClient, @escaping (String?) -> Void) -> Void) {
+        // No engine: its data went when it left (see dropEngineData).
         guard let api = apiProvider() else { return }
-        busyIDs.insert(busyKey)
-        operation(api) { [weak self] errorMessage in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                self.busyIDs.remove(busyKey)
-                if let errorMessage { self.lastError = errorMessage }
-                self.refreshAll()
-            }
+        if selectedContainer != nil { reloadDetail() }
+        let gotInfo: ((EngineInfo?, String?)) -> Void = fromThisEngine { store, answer in
+            if let info = answer.0, store.engineInfo != info { store.engineInfo = info }
+            store.engineProblem = answer.0 == nil ? answer.1 ?? "It did not answer." : nil
         }
-    }
-
-    func containerAction(_ verb: String, _ container: ContainerSummary) {
-        run(busyKey: container.id) { api, done in api.containerAction(verb, id: container.id, completion: done) }
-    }
-
-    func removeContainer(_ container: ContainerSummary) {
-        run(busyKey: container.id) { api, done in api.removeContainer(id: container.id, completion: done) }
-    }
-
-    func removeImage(_ image: ImageSummary) {
-        run(busyKey: image.id) { api, done in api.removeImage(id: image.id, completion: done) }
-    }
-
-    func pruneImages() {
-        run(busyKey: "prune-images") { api, done in api.pruneImages(completion: done) }
-    }
-
-    func removeVolume(_ volume: VolumeSummary) {
-        run(busyKey: volume.id) { api, done in api.removeVolume(name: volume.name, completion: done) }
-    }
-
-    func pruneVolumes() {
-        run(busyKey: "prune-volumes") { api, done in api.pruneVolumes(completion: done) }
-    }
-
-    func fetchLogs(for container: ContainerSummary, completion: @escaping (String) -> Void) {
-        guard let api = apiProvider() else {
-            completion("(engine offline)")
-            return
-        }
-        api.fetchLogs(id: container.id) { text in
-            DispatchQueue.main.async { completion(text) }
-        }
+        api.engineInfo { gotInfo(($0, $1)) }
+        // No answer (dockerd restarting, a link that dropped) keeps what is
+        // shown: it does not mean the engine is empty.
+        api.listAllContainers(completion: fromThisEngine { store, list in
+            guard let list = store.received(.containers, list) else { return }
+            if store.containers != list { store.containers = list }
+            // Its container is gone (removed or recreated elsewhere).
+            if let open = store.selectedContainer, !list.contains(where: { $0.id == open.id }) { store.closeDetail() }
+        })
+        api.listImages(completion: fromThisEngine { store, list in
+            guard let list = store.received(.images, list) else { return }
+            if store.images != list { store.images = list }
+        })
+        api.listVolumes(completion: fromThisEngine { store, list in
+            guard let list = store.received(.volumes, list) else { return }
+            if store.volumes != list { store.volumes = list }
+        })
+        api.listNetworks(completion: fromThisEngine { store, list in
+            guard let list = store.received(.networks, list) else { return }
+            if store.networks != list { store.networks = list }
+        })
     }
 }

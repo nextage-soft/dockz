@@ -67,7 +67,8 @@ enum EnvironmentProbeCLI {
             if !failed {
                 let done = DispatchSemaphore(value: 0)
                 client.listAllContainers { list in
-                    print("containers: \(list.map(\.name).sorted().joined(separator: ", "))")
+                    print("containers: \(list?.map(\.name).sorted().joined(separator: ", ") ?? "no answer")")
+                    failed = list == nil
                     done.signal()
                 }
                 done.wait()

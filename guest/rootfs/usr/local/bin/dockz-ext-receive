@@ -1,0 +1,71 @@
+#!/bin/sh
+# Receives one extension artifact from the host on vsock 2381 (socat EXEC,
+# one connection per artifact) and unpacks it into its own version folder.
+#
+# Header line: <name> <version> <sha256> <size> <format> <binaries>
+#   format    tgz (unpacked here) or binary (the file is the program)
+#   binaries  comma-separated program names to keep, e.g. tailscale,tailscaled
+# Then exactly <size> bytes of the artifact.
+#
+# The host already checked the download against the publisher's SHA-256.
+# This checks it again after the vsock transfer, before anything is unpacked.
+# Every header field is checked against a strict character set: the name and
+# version become path components, so a "/" or ".." must never get through.
+#
+# Answers one line: "DOCKZ-EXT-OK <version> <kilobytes>" or "DOCKZ-EXT-ERR <why>".
+# It only installs into versions/<version>. Switching "current" and starting the
+# service is a separate step the host runs over the shell (2378).
+
+root=/var/lib/dockz/extensions
+
+fail() {
+    echo "DOCKZ-EXT-ERR $*"
+    exit 1
+}
+
+IFS=' ' read -r name version sha size format binaries || fail "no header"
+
+case "$name" in ''|*[!a-z0-9-]*) fail "bad name" ;; esac
+case "$version" in ''|.*|*[!A-Za-z0-9._-]*) fail "bad version" ;; esac
+case "$sha" in *[!0-9a-f]*) fail "bad checksum" ;; esac
+[ "${#sha}" -eq 64 ] || fail "bad checksum"
+case "$size" in ''|*[!0-9]*) fail "bad size" ;; esac
+case "$format" in tgz|binary) ;; *) fail "bad format" ;; esac
+case "$binaries" in ''|*[!a-z0-9,_-]*) fail "bad binaries" ;; esac
+
+dir="$root/$name"
+partial="$dir/incoming.partial"
+work="$dir/incoming.d"
+staging="$dir/versions/.incoming"
+mkdir -p "$dir/versions" || fail "cannot create $dir"
+rm -rf "$partial" "$work" "$staging"
+
+cleanup() {
+    rm -rf "$partial" "$work" "$staging"
+}
+
+head -c "$size" > "$partial"
+got=$(wc -c < "$partial")
+[ "$got" -eq "$size" ] || { cleanup; fail "short transfer ($got of $size bytes)"; }
+echo "$sha  $partial" | sha256sum -c -s || { cleanup; fail "checksum mismatch after transfer"; }
+
+mkdir -p "$staging" || { cleanup; fail "cannot create staging"; }
+programs=$(echo "$binaries" | tr ',' ' ')
+if [ "$format" = tgz ]; then
+    mkdir -p "$work" && tar -xzf "$partial" -C "$work" || { cleanup; fail "cannot unpack"; }
+    for program in $programs; do
+        found=$(find "$work" -type f -name "$program" | head -n 1)
+        [ -n "$found" ] || { cleanup; fail "$program missing from the archive"; }
+        mv "$found" "$staging/$program" || { cleanup; fail "cannot place $program"; }
+    done
+else
+    set -- $programs
+    [ "$#" -eq 1 ] || { cleanup; fail "a binary artifact holds exactly one program"; }
+    mv "$partial" "$staging/$1" || { cleanup; fail "cannot place $1"; }
+fi
+chmod 755 "$staging"/* || { cleanup; fail "cannot mark programs executable"; }
+
+rm -rf "$dir/versions/$version"
+mv "$staging" "$dir/versions/$version" || { cleanup; fail "cannot install version"; }
+cleanup
+echo "DOCKZ-EXT-OK $version $(du -sk "$dir/versions/$version" | cut -f1)"

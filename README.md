@@ -275,6 +275,63 @@ folder, and — under **Advanced** — the engine's `daemon.json`.
     instant creation; DHCP-lease parsing for machine IPs. DockZ's ssh to a
     machine is pinned to the VM interface too, and a cluster master's
     kubeconfig points at a `127.0.0.1` port forwarded to its API server.
+  - Network watchdog — macOS keeps a VM network's outbound interface from when
+    the network was created, so a VM can lose the internet after the Mac
+    switches networks. When the Mac's network changes, on wake and every two
+    minutes, DockZ checks each VM's outbound path (and the Mac's own, to tell a
+    broken NAT from an offline Mac) and re-attaches a broken VM's NAT network
+    without restarting it. Settings → Integration turns it off.
+  - Extensions — optional tools (Tailscale, Cloudflare Tunnel) that DockZ
+    downloads only when you install one from the Extensions page. The latest
+    release comes from its publisher and is checked against the publisher's
+    SHA-256 on the Mac, sent over vsock 2381 and checked again in the VM. Each
+    runs as a guest service (one generic OpenRC script, `dockz-ext.<name>`),
+    never as a container, so it never shows up among your containers. Its files
+    live in `/var/lib/dockz/extensions/<name>/` (one version, its own state).
+    Removing it deletes them and trims the freed space from `disk.img`.
+    An update unpacks the new version beside the old one, moves the `current`
+    link and asks the extension whether it works: its programs run, its
+    daemon answers, and it is connected as the same node if it was before.
+    If not within 30 s, the link goes back. Quick tunnels have no service to
+    ask, so there only the programs are checked. Those in use keep running
+    the old version, the spare is replaced. `previous` marks the version
+    replaced, deleted after a day or a VM boot the new one also survived.
+    Sign-in and state are outside the version folders. `DockzApp
+    extension-update-live` runs all of this in the real VM with a throwaway
+    extension. The compose labels `dockz.tailscale=join` and
+    `dockz.cloudflare=join` share a service, unless the image itself carries
+    the same label. Every share button and switch goes through one check
+    (`extension-share-request.swift`): an extension that is not ready leads to
+    the Extensions page, and a container that would be on the internet and in
+    the tailnet at once is asked about first. Two labels in a compose file are
+    taken as that answer.
+    Tailscale runs with kernel networking (`tailscale0`), its own firewall
+    rules off and the VM's DNS kept. A shared container port is a `tailscale
+    serve --tcp` forward to the container's address. `dockz-ext-fence` guards
+    `tailscale0` from `DOCKER-USER` and `INPUT`: only those serve ports come
+    in, only shared containers go out. The app keeps both in step with
+    Docker events, and every 20 s.
+    Cloudflare Tunnel has two modes. Signed in, `cloudflared tunnel login`
+    runs detached in the VM and the app opens the URL it prints. The
+    resulting `cert.pem` stays in the extension's state in the VM, and the
+    app reads its API token into memory only when it calls the API. The
+    service runs `cloudflared tunnel run --token-file` with the tunnel token
+    on tmpfs, fetched again after each VM boot. Routes live at Cloudflare:
+    the app sets the tunnel's ingress and routes each hostname to the tunnel
+    (the call `cloudflared tunnel route dns` makes), only when they change.
+    Quick mode runs one `cloudflared tunnel --url http://127.0.0.1:<relay port>`
+    per public port, detached with a pidfile on tmpfs, plus a socat relay
+    from that loopback port to the container. One spare tunnel with no
+    container is kept running, its trycloudflare.com address already
+    resolving at trycloudflare's own name servers, so a join only starts a
+    relay and the link shows at once. A joined container that stops or is
+    recreated keeps its tunnel while its relay stops, and comes back with a
+    new relay under the same tunnel and address. A tunnel that served one
+    container is stopped when it leaves, never handed to another. Which
+    tunnel serves which port is kept in the VM, so the app finds it again
+    after a restart. `DockzApp cloudflare-quick-live` checks all of this
+    against the real VM and Cloudflare, no UI. A container port is offered once a probe from the VM shows it
+    answers HTTP or HTTPS.
   - First-run bootstrap — a throwaway Alpine **netboot builder VM**, driven over
     its serial console by a tiny expect engine (`serial-expect.swift`),
     partitions and provisions `disk.img` from scratch; the provision script
@@ -353,6 +410,7 @@ Settings):
 | `environments.json`, `environments/<id>/` | Other Docker engines (0600); a TLS environment's public `ca.pem` / `cert.pem` and Secure Enclave key handle `client-key.se` |
 | `snapshots/`   | VM disk snapshots + `index.json`                               |
 | `machines/`    | Multipass-style Linux machines (`machines/bases/` = distro images) |
+| `extensions.json`, `extensions/cache/` | Installed extensions, which containers they share and on which ports or public names, and settings such as the Tailscale login server or the Cloudflare mode and domain (no tokens: the Cloudflare sign-in stays in the VM). Downloads wait in the cache only until they are in the VM |
 
 ## Testing
 

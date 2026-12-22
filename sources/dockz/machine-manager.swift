@@ -30,6 +30,9 @@ final class MachineManager: ObservableObject {
     private var controllers: [String: VMController] = [:]
     /// kubectl forwards of running cluster masters (machine-api-forward-lifecycle.swift).
     var apiForwarders: [String: MachineAPIForwarder] = [:]
+    /// Called with the watchdog target name ("machine <name>") when
+    /// Virtualization drops a machine's network attachment.
+    var onNetworkAttachmentLost: ((String) -> Void)?
     // Internal (not private) so the provisioning extension in another file can reach them.
     let machinesDirectory = DockzPaths().baseDirectory.appendingPathComponent("machines", isDirectory: true)
     var machinesDir: URL { machinesDirectory }
@@ -194,6 +197,9 @@ final class MachineManager: ObservableObject {
         let settings = DockzSettings.load(from: paths)
         let controller = VMController(paths: paths, settings: settings)
         controllers[name] = controller
+        controller.onNetworkAttachmentLost = { [weak self] in
+            self?.onNetworkAttachmentLost?("machine \(name)")
+        }
         controller.onStateChange = { [weak self] state in
             guard let self else { return }
             self.updateMachine(name) { $0.state = state }
@@ -275,6 +281,18 @@ final class MachineManager: ObservableObject {
         }
     }
 
+    /// Running machines the network watchdog can check: the same Alpine
+    /// machines as the clock sync (cloud images have no vsock shell to run
+    /// the guest check in).
+    func networkRepairTargets() -> [VMNetworkWatchdog.Target] {
+        clockSyncTargets().compactMap { target in
+            let name = String(target.name.dropFirst("machine ".count))
+            guard let controller = controllers[name] else { return nil }
+            return .init(name: target.name, connect: target.connect,
+                         reattach: { controller.reattachNetwork(completion: $0) })
+        }
+    }
+
     // MARK: - Post-boot (IP + hostname)
 
     private func afterBoot(_ name: String) {
@@ -292,7 +310,8 @@ final class MachineManager: ObservableObject {
         guard let controller = controllers[name] else { return }
         GuestIPResolver.fetch(connect: controller.vsockConnector()) { [weak self] ip in
             DispatchQueue.main.async {
-                guard let self else { return }
+                // Stopped (or started again) while it was asked: not its IP.
+                guard let self, self.controllers[name] === controller else { return }
                 if let ip {
                     self.updateMachine(name) { $0.ip = ip }
                     GuestShellRunner.run(
@@ -300,7 +319,7 @@ final class MachineManager: ObservableObject {
                         connect: controller.vsockConnector()
                     ) { _ in }
                     self.onIPReady(name, ip: ip)
-                } else if attempt < 15, self.controllers[name] != nil {
+                } else if attempt < 15 {
                     DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
                         self.resolveVsockIP(name, attempt: attempt + 1)
                     }

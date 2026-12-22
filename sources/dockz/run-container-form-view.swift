@@ -206,7 +206,7 @@ struct RunContainerFormView: View {
             Button(mode.applyLabel) { apply() }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(form.image.trimmingCharacters(in: .whitespaces).isEmpty || isBusy)
+                .disabled(form.image.trimmingCharacters(in: .whitespaces).isEmpty || isBusy || !store.engineReady)
         }
         .padding(14)
     }
