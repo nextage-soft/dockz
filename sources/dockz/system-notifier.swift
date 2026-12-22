@@ -7,11 +7,17 @@ import UserNotifications
 /// so there it does nothing.
 @MainActor
 final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
-    /// The user clicked a notification.
-    private let opened: @MainActor () -> Void
-    private let center: UNUserNotificationCenter?
+    /// What a click on a notification leads to.
+    enum Target: String {
+        case extensions, appUpdate
+    }
 
-    init(opened: @escaping @MainActor () -> Void) {
+    /// The user clicked a notification.
+    private let opened: @MainActor (Target) -> Void
+    private let center: UNUserNotificationCenter?
+    private nonisolated static let targetKey = "target"
+
+    init(opened: @escaping @MainActor (Target) -> Void) {
         self.opened = opened
         center = Bundle.main.bundleURL.pathExtension == "app" && Bundle.main.bundleIdentifier != nil
             ? UNUserNotificationCenter.current() : nil
@@ -19,7 +25,7 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
         center?.delegate = self
     }
 
-    func post(title: String, body: String) {
+    func post(title: String, body: String, target: Target) {
         guard let center else { return }
         center.requestAuthorization(options: [.alert]) { granted, error in
             guard granted else {
@@ -29,6 +35,7 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
             let content = UNMutableNotificationContent()
             content.title = title
             content.body = body
+            content.userInfo = [Self.targetKey: target.rawValue]
             center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
         }
     }
@@ -42,8 +49,11 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter,
                                             didReceive response: UNNotificationResponse,
                                             withCompletionHandler done: @escaping () -> Void) {
+        // A dismissal is not reported. One left by an earlier DockZ has no target.
+        let target = (response.notification.request.content.userInfo[Self.targetKey] as? String)
+            .flatMap(Target.init(rawValue:)) ?? .extensions
         DispatchQueue.main.async {
-            self.opened()
+            self.opened(target)
             done()
         }
     }

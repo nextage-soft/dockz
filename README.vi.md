@@ -88,7 +88,7 @@ Apache-2.0, không cần tài khoản, không telemetry, không Electron.
 
 - **Thật sự nhỏ gọn và native.** App bundle chỉ khoảng ~8 MB (bản tải về ~4 MB), viết bằng Swift/SwiftUI trên
   Virtualization.framework của Apple. Không vỏ Electron, không đóng gói kèm node/qemu, không
-  trình cập nhật chạy nền. Ổ đĩa VM 64 GB là file sparse trên APFS — một engine mới tinh thực tế
+  tự cập nhật: DockZ chỉ báo khi có phiên bản mới (mỗi ngày hỏi GitHub một lần, tắt được). Ổ đĩa VM 64 GB là file sparse trên APFS — một engine mới tinh thực tế
   chỉ chiếm ~1.3 GB.
 - **Tự khởi tạo trên một máy Mac trống trơn.** Bài toán con gà quả trứng kinh điển ("bạn cần
   Docker để build image VM cho Docker") đã được giải quyết: lần chạy đầu tiên build guest

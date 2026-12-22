@@ -88,7 +88,8 @@ What makes it different from the usual suspects:
 
 - **Genuinely tiny and native.** The app bundle is ~8 MB (a ~4 MB download) of Swift/SwiftUI on
   Apple's Virtualization.framework. No Electron shell, no bundled node/qemu, no
-  background updater. The 64 GB VM disk is APFS-sparse — a fresh engine really
+  self-updater: DockZ only tells you when a new version is out (a daily question
+  to GitHub you can turn off). The 64 GB VM disk is APFS-sparse — a fresh engine really
   occupies ~1.3 GB.
 - **Self-bootstrapping on an empty Mac.** The classic chicken-and-egg ("you need
   Docker to build the Docker VM image") is gone: first launch builds the guest

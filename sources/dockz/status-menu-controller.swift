@@ -6,6 +6,7 @@ final class StatusMenuController: NSObject {
     struct Actions {
         var openDashboard: () -> Void
         var openExtensions: () -> Void
+        var openAppUpdate: () -> Void
         var startVM: () -> Void
         var stopVM: () -> Void
         var useDockerContext: () -> Void
@@ -34,6 +35,9 @@ final class StatusMenuController: NSObject {
     /// the VM's state changing.
     var extensionSummary: () -> ExtensionMenuSummary = { .init() }
 
+    /// A newer DockZ, nil when there is none to tell about.
+    var appUpdate: () -> String? = { nil }
+
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
     private let actions: Actions
@@ -61,6 +65,9 @@ final class StatusMenuController: NSObject {
     private func rebuildMenu() {
         menu.removeAllItems()
         menu.addItem(infoItem(title: "\(AppInfo.name) \(AppInfo.versionLong)"))
+        if let version = appUpdate() {
+            menu.addItem(actionItem(title: "DockZ \(version) is available…", action: #selector(openAppUpdate)))
+        }
         menu.addItem(.separator())
         let dashboardItem = actionItem(title: "Open Dashboard…", action: #selector(openDashboard))
         dashboardItem.keyEquivalent = "d"
@@ -140,6 +147,7 @@ final class StatusMenuController: NSObject {
 
     @objc private func openDashboard() { actions.openDashboard() }
     @objc private func openExtensions() { actions.openExtensions() }
+    @objc private func openAppUpdate() { actions.openAppUpdate() }
     @objc private func startVM() { actions.startVM() }
     @objc private func stopVM() { actions.stopVM() }
     @objc private func useContext() { actions.useDockerContext() }

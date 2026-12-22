@@ -6,6 +6,18 @@ are taken from its section here.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-22
+
+### Added
+- DockZ tells you about its own new versions: a notification (once per version), a line in the
+  menu bar and a badge next to the version in the window. They open the release page. DockZ
+  never downloads or replaces itself. It asks GitHub when it opens and once a day, with nothing
+  about you in the request. Settings → About has **Check Now** and a switch to turn it off.
+  Versions before this one cannot tell you, so this update is still by hand.
+
+### Fixed
+- **Project homepage** in Settings opened a page that no longer exists.
+
 ## [0.3.0] - 2026-12-22
 
 ### Added
@@ -254,7 +266,8 @@ Initial version, build from source only: the real `dockerd` in an Alpine VM on
 Virtualization.framework, Docker Desktop–style dashboard, Multipass-style Linux machines with
 k3s/k8s templates, automatic port forwarding, VM snapshots, Rosetta, Docker CLI on demand.
 
-[Unreleased]: https://github.com/nextage-soft/dockz/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/nextage-soft/dockz/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/nextage-soft/dockz/releases/tag/v0.3.1
 [0.3.0]: https://github.com/nextage-soft/dockz/releases/tag/v0.3.0
 [0.2.6]: https://github.com/nextage-soft/dockz/releases/tag/v0.2.6
 [0.2.5]: https://github.com/nextage-soft/dockz/releases/tag/v0.2.5

@@ -62,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuController = StatusMenuController(actions: .init(
             openDashboard: { [weak self] in self?.openDashboard() },
             openExtensions: { [weak self] in self?.openDashboardExtensions() },
+            openAppUpdate: { [weak self] in self?.dashboardStore.appUpdates.openReleasePage() },
             startVM: { [weak self] in self?.startVM() },
             stopVM: { [weak self] in self?.vmController?.stop() },
             useDockerContext: { DockerContextInstaller.useContext() },
@@ -76,6 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             quit: { NSApp.terminate(nil) }
         ))
         menuController?.extensionSummary = { [weak dashboardStore] in dashboardStore?.extensions.menuSummary ?? .init() }
+        menuController?.appUpdate = { [weak dashboardStore] in dashboardStore?.appUpdates.offered }
 
         display.rosettaAvailable = VZLinuxRosettaDirectoryShare.availability == .installed
         display.diskImageMissing = !paths.diskImageExists
@@ -349,9 +351,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Joined containers stay shared with no window open.
         let extensions = dashboardStore.extensions
         extensions.startJoinSync()
-        let notifier = SystemNotifier { [weak self] in self?.openDashboardExtensions() }
-        extensions.notify = { notifier.post(title: $0, body: $1) }
+        let appUpdates = dashboardStore.appUpdates
+        let notifier = SystemNotifier { [weak self] target in
+            switch target {
+            case .extensions: self?.openDashboardExtensions()
+            case .appUpdate: appUpdates.openReleasePage()
+            }
+        }
+        extensions.notify = { notifier.post(title: $0, body: $1, target: .extensions) }
         extensions.startUpdateChecks()
+        appUpdates.notify = { notifier.post(title: $0, body: $1, target: .appUpdate) }
+        appUpdates.start()
         dashboardStore.hostActions = .init(
             restartVM: { [weak self] newSettings in self?.applySettingsAndRestart(newSettings) },
             currentSettings: { [weak self] in self?.settings ?? DockzSettings() },

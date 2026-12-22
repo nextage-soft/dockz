@@ -46,6 +46,7 @@ enum TestRunner {
         networkRepair()
         extensions()
         extensionUpdates()
+        appUpdates()
         extensionShareRequests()
         extensionVersionScripts()
         tailscale()
