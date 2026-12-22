@@ -6,6 +6,8 @@ are taken from its section here.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-22
+
 ### Added
 - Extensions page: install optional tools into the Docker VM, downloaded only when you turn
   one on. Tailscale and Cloudflare Tunnel are the first two. DockZ fetches the publisher's
@@ -252,7 +254,8 @@ Initial version, build from source only: the real `dockerd` in an Alpine VM on
 Virtualization.framework, Docker Desktop–style dashboard, Multipass-style Linux machines with
 k3s/k8s templates, automatic port forwarding, VM snapshots, Rosetta, Docker CLI on demand.
 
-[Unreleased]: https://github.com/nextage-soft/dockz/compare/v0.2.6...HEAD
+[Unreleased]: https://github.com/nextage-soft/dockz/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/nextage-soft/dockz/releases/tag/v0.3.0
 [0.2.6]: https://github.com/nextage-soft/dockz/releases/tag/v0.2.6
 [0.2.5]: https://github.com/nextage-soft/dockz/releases/tag/v0.2.5
 [0.2.4]: https://github.com/nextage-soft/dockz/releases/tag/v0.2.4
