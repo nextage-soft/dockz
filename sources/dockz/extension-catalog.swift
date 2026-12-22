@@ -209,7 +209,7 @@ enum ExtensionCatalog {
     }
 
     /// Blocking GET for small index files.
-    private static func fetch(_ url: URL, publisher: String) throws -> Data {
+    static func fetch(_ url: URL, publisher: String) throws -> Data {
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.setValue("DockZ", forHTTPHeaderField: "User-Agent")
         let semaphore = DispatchSemaphore(value: 0)

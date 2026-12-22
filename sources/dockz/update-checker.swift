@@ -1,8 +1,8 @@
 import Foundation
 
-/// Asks publishers for newer versions. Nothing here knows about extensions,
-/// so DockZ's own updates can use it later: a subject is an id and a way to
-/// ask for its latest version. When the app opens, then once a day.
+/// Asks publishers for newer versions, for extensions and DockZ itself: a
+/// subject is an id and a way to ask for its latest version. When the app
+/// opens, then once a day.
 @MainActor
 final class UpdateChecker {
     struct Subject {
@@ -25,6 +25,7 @@ final class UpdateChecker {
 
     var subjects: () -> [Subject] = { [] }
     var found: (_ id: String, _ latest: String) -> Void = { _, _ in }
+    var failed: (_ id: String, _ error: Error) -> Void = { _, _ in }
     private var asked: [String: Asked] = [:]
     private var timer: Timer?
 
@@ -57,6 +58,7 @@ final class UpdateChecker {
                         if !failedBefore {
                             HostLog.write("updates: checking \(subject.id) failed: \(error.localizedDescription)")
                         }
+                        self?.failed(subject.id, error)
                     }
                 }
             }

@@ -142,6 +142,7 @@ struct DashboardRootView: View {
                 .font(.caption2.monospaced())
                 .foregroundStyle(.tertiary)
                 .help("DockZ \(AppInfo.versionLong)")
+            AppUpdateBadge(updates: store.appUpdates)
             Text("·")
                 .foregroundStyle(.tertiary)
             Text(selection.rawValue)

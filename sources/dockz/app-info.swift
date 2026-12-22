@@ -12,7 +12,8 @@ enum AppInfo {
     spin up full Linux machines (Alpine / Debian / Ubuntu) with optional k3s/k8s clusters.
     """
 
-    static let homepage = "https://github.com/tieuanhquoc/dockz"
+    static let repository = "nextage-soft/dockz"
+    static let homepage = "https://github.com/\(repository)"
     static let license = "Apache License 2.0"
     static let copyright = "© 2026 The DockZ Authors"
 

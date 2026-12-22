@@ -335,6 +335,7 @@ struct VMSettingsView: View {
             LabeledContent("Version") {
                 Text(AppInfo.versionLong).font(.callout.monospaced()).textSelection(.enabled)
             }
+            AppUpdateSettingRow(updates: store.appUpdates)
             LabeledContent("Requires", value: "macOS \(AppInfo.minimumSystem)+ · Apple Silicon")
             LabeledContent("Running on", value: AppInfo.runningOS)
             LabeledContent("License", value: AppInfo.license)
