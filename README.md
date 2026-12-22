@@ -88,8 +88,8 @@ What makes it different from the usual suspects:
 
 - **Genuinely tiny and native.** The app bundle is ~8 MB (a ~4 MB download) of Swift/SwiftUI on
   Apple's Virtualization.framework. No Electron shell, no bundled node/qemu, no
-  self-updater: DockZ only tells you when a new version is out (a daily question
-  to GitHub you can turn off). The 64 GB VM disk is APFS-sparse — a fresh engine really
+  silent updater: DockZ asks GitHub once a day (you can turn it off) and installs
+  a new version only when you press the button. The 64 GB VM disk is APFS-sparse — a fresh engine really
   occupies ~1.3 GB.
 - **Self-bootstrapping on an empty Mac.** The classic chicken-and-egg ("you need
   Docker to build the Docker VM image") is gone: first launch builds the guest
@@ -162,8 +162,10 @@ brew tap nextage-soft/dockz https://github.com/nextage-soft/dockz
 brew install --cask nextage-soft/dockz/dockz
 ```
 
-Update with `brew upgrade --cask --greedy dockz` (the cask follows the latest
-release).
+**Updating:** press **Update & Restart** in Settings → About when DockZ says there is
+a new version. The download must carry DockZ's signature, containers and Linux
+machines stop during the restart, and a version that does not start is undone by
+itself. `brew upgrade --cask --greedy dockz` works too.
 
 **Download:** grab `DockZ-<version>.dmg` from
 [Releases](https://github.com/nextage-soft/dockz/releases), open it and drag

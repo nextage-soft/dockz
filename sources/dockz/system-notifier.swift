@@ -29,7 +29,10 @@ final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
         guard let center else { return }
         center.requestAuthorization(options: [.alert]) { granted, error in
             guard granted else {
-                if let error { HostLog.write("notifications: \(error.localizedDescription)") }
+                center.getNotificationSettings { settings in
+                    HostLog.write("notifications: not allowed (status \(settings.authorizationStatus.rawValue)) "
+                        + (error?.localizedDescription ?? ""))
+                }
                 return
             }
             let content = UNMutableNotificationContent()

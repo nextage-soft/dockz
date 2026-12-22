@@ -23,6 +23,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var shutdownWindow: ShutdownWindowController?
 
     /// Becomes the only owner of the data folder, or explains who is and quits.
+    /// What an update left for this launch to tell.
+    var updateOutcome = AppUpdatePackage.Outcome.none
+
     private func claimDataFolder() -> Bool {
         switch DataRootLock.acquire(root: paths.baseDirectory) {
         case .success(let lock):
@@ -53,6 +56,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let launchedAsLoginItem = LaunchIntent.launchedAsLoginItem()
         try? paths.ensureBaseDirectory()
         guard claimDataFolder() else { return }
+        // Before anything that may wait for the user (a Keychain question): an
+        // update that says nothing for a minute is undone.
+        updateOutcome = updatePackage.finish()
         settings = DockzSettings.load(from: paths)
         configureDashboardStore()
         startClockSync()
@@ -62,7 +68,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menuController = StatusMenuController(actions: .init(
             openDashboard: { [weak self] in self?.openDashboard() },
             openExtensions: { [weak self] in self?.openDashboardExtensions() },
-            openAppUpdate: { [weak self] in self?.dashboardStore.appUpdates.openReleasePage() },
+            openAppUpdate: { [weak self] in self?.openAppUpdate() },
             startVM: { [weak self] in self?.startVM() },
             stopVM: { [weak self] in self?.vmController?.stop() },
             useDockerContext: { DockerContextInstaller.useContext() },
@@ -109,7 +115,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        if refuseWhileDiskMaintenance() { return .terminateCancel }
+        if refuseWhileDiskMaintenance() {
+            dashboardStore.appUpdates.quitCancelled()
+            return .terminateCancel
+        }
         let dockerRunning = vmController != nil && (display.vmState == .running || display.vmState == .starting)
         let runningMachines = dashboardStore.machineManager.machines
             .filter { $0.state == .running || $0.state == .starting }
@@ -148,6 +157,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             }
         }
         return .terminateLater
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        installPreparedUpdate(dashboardStore.appUpdates)
     }
 
     // MARK: - VM lifecycle
@@ -355,13 +368,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let notifier = SystemNotifier { [weak self] target in
             switch target {
             case .extensions: self?.openDashboardExtensions()
-            case .appUpdate: appUpdates.openReleasePage()
+            case .appUpdate: self?.openAppUpdate()
             }
         }
         extensions.notify = { notifier.post(title: $0, body: $1, target: .extensions) }
         extensions.startUpdateChecks()
         appUpdates.notify = { notifier.post(title: $0, body: $1, target: .appUpdate) }
-        appUpdates.start()
+        startAppUpdates(appUpdates) { [weak self] in
+            if let maintenance = self?.display.diskMaintenance { return "\(maintenance) Update when it has finished." }
+            return extensions.switching.isEmpty ? nil : "An extension is being changed. Update when it has finished."
+        }
         dashboardStore.hostActions = .init(
             restartVM: { [weak self] newSettings in self?.applySettingsAndRestart(newSettings) },
             currentSettings: { [weak self] in self?.settings ?? DockzSettings() },
@@ -400,6 +416,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             dashboardController = DashboardWindowController(store: dashboardStore)
         }
         dashboardController?.present()
+    }
+
+    /// With the window open, so the download can be followed.
+    private func openAppUpdate() {
+        openDashboard()
+        let updates = dashboardStore.appUpdates
+        Self.outsideMainQueue { updates.update() }
     }
 
     private func openDashboardExtensions() {

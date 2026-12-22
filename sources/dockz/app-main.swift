@@ -33,6 +33,13 @@ enum DockzMain {
         if let index = arguments.firstIndex(of: "cloudflare-quick-live") {
             CloudflareQuickLiveTest.run(arguments: Array(arguments[(index + 1)...]))
         }
+        if let index = arguments.firstIndex(of: "update-key") {
+            UpdateKeyCLI.run(arguments: Array(arguments[(index + 1)...]))
+        }
+        if let index = arguments.firstIndex(of: "app-update-live") {
+            AppUpdateLiveTest.run(arguments: Array(arguments[(index + 1)...]))
+        }
+        AppUpdateLiveTest.runAgentIfAsked()
         if arguments.contains("install-docker-cli") {
             DockerCLIInstaller.runCLI()
         }

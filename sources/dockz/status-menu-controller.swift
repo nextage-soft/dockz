@@ -66,7 +66,7 @@ final class StatusMenuController: NSObject {
         menu.removeAllItems()
         menu.addItem(infoItem(title: "\(AppInfo.name) \(AppInfo.versionLong)"))
         if let version = appUpdate() {
-            menu.addItem(actionItem(title: "DockZ \(version) is available…", action: #selector(openAppUpdate)))
+            menu.addItem(actionItem(title: "Update DockZ to \(version)…", action: #selector(openAppUpdate)))
         }
         menu.addItem(.separator())
         let dashboardItem = actionItem(title: "Open Dashboard…", action: #selector(openDashboard))

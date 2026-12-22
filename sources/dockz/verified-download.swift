@@ -24,6 +24,13 @@ enum VerifiedDownload {
     /// `progress` gets the fraction done, from URLSession's own queue.
     static func fetch(_ url: URL, sha256 expected: String, named what: String,
                       to destination: URL, progress: ((Double) -> Void)? = nil) throws {
+        try fetch(url, named: what, to: destination, progress: progress)
+        try verify(destination, sha256: expected, named: what)
+    }
+
+    /// Without the check: for a file whose digest is checked by other means
+    /// (a DockZ release is checked against its signature).
+    static func fetch(_ url: URL, named what: String, to destination: URL, progress: ((Double) -> Void)? = nil) throws {
         let semaphore = DispatchSemaphore(value: 0)
         var failure: Error?
         let task = URLSession.shared.downloadTask(with: url) { temporary, response, error in
@@ -52,7 +59,6 @@ enum VerifiedDownload {
         observation?.invalidate()
 
         if let failure { throw failure }
-        try verify(destination, sha256: expected, named: what)
     }
 
     /// Keeps `file` only when its digest matches, deletes it otherwise.

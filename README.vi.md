@@ -88,7 +88,7 @@ Apache-2.0, không cần tài khoản, không telemetry, không Electron.
 
 - **Thật sự nhỏ gọn và native.** App bundle chỉ khoảng ~8 MB (bản tải về ~4 MB), viết bằng Swift/SwiftUI trên
   Virtualization.framework của Apple. Không vỏ Electron, không đóng gói kèm node/qemu, không
-  tự cập nhật: DockZ chỉ báo khi có phiên bản mới (mỗi ngày hỏi GitHub một lần, tắt được). Ổ đĩa VM 64 GB là file sparse trên APFS — một engine mới tinh thực tế
+  tự cập nhật ngầm: mỗi ngày DockZ hỏi GitHub một lần (tắt được) và chỉ cài bản mới khi bạn bấm nút. Ổ đĩa VM 64 GB là file sparse trên APFS — một engine mới tinh thực tế
   chỉ chiếm ~1.3 GB.
 - **Tự khởi tạo trên một máy Mac trống trơn.** Bài toán con gà quả trứng kinh điển ("bạn cần
   Docker để build image VM cho Docker") đã được giải quyết: lần chạy đầu tiên build guest
@@ -161,7 +161,10 @@ brew tap nextage-soft/dockz https://github.com/nextage-soft/dockz
 brew install --cask nextage-soft/dockz/dockz
 ```
 
-Cập nhật bằng `brew upgrade --cask --greedy dockz` (cask luôn theo bản phát hành
+**Cập nhật:** bấm **Update & Restart** trong Settings → About khi DockZ báo có bản mới. File tải về
+phải có chữ ký của DockZ, container và máy Linux sẽ dừng trong lúc khởi động lại, và bản mới không
+chạy lên được thì DockZ tự quay về bản cũ. Cũng có thể dùng `brew upgrade --cask --greedy dockz`
+(cask luôn theo bản phát hành
 mới nhất).
 
 **Tải về:** lấy `DockZ-<version>.dmg` từ
