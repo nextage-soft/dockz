@@ -9,7 +9,7 @@ import UserNotifications
 final class SystemNotifier: NSObject, UNUserNotificationCenterDelegate {
     /// What a click on a notification leads to.
     enum Target: String {
-        case extensions, appUpdate
+        case extensions, appUpdate, vmResources
     }
 
     /// The user clicked a notification.

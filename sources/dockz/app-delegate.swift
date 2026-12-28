@@ -63,12 +63,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         configureDashboardStore()
         startClockSync()
         startNetworkWatchdog()
+        dashboardStore.vmResources.start { [weak self] in self?.resourceTargets() ?? [] }
         MainMenuBuilder.install(delegate: self)
 
         menuController = StatusMenuController(actions: .init(
             openDashboard: { [weak self] in self?.openDashboard() },
             openExtensions: { [weak self] in self?.openDashboardExtensions() },
             openAppUpdate: { [weak self] in self?.openAppUpdate() },
+            openVMResources: { [weak self] in self?.openVMResources() },
             startVM: { [weak self] in self?.startVM() },
             stopVM: { [weak self] in self?.vmController?.stop() },
             useDockerContext: { DockerContextInstaller.useContext() },
@@ -83,6 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             quit: { NSApp.terminate(nil) }
         ))
         menuController?.extensionSummary = { [weak dashboardStore] in dashboardStore?.extensions.menuSummary ?? .init() }
+        menuController?.resourceWarnings = { [weak dashboardStore] in dashboardStore?.vmResources.warnings ?? [] }
         menuController?.appUpdate = { [weak dashboardStore] in dashboardStore?.appUpdates.offered }
 
         display.rosettaAvailable = VZLinuxRosettaDirectoryShare.availability == .installed
@@ -180,7 +183,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let controller = VMController(paths: paths, settings: settings)
         controller.onStateChange = { [weak self] state in self?.vmStateChanged(state) }
         controller.onNetworkAttachmentLost = { [weak self] in
-            self?.networkWatchdog?.attachmentLost(name: Self.dockerVMWatchdogName)
+            self?.networkWatchdog?.attachmentLost(name: Self.dockerVMName)
         }
         vmController = controller
         controller.start()
@@ -192,6 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         case .running:
             startBringup()
         case .stopped, .failed:
+            let resources = dashboardStore.vmResources.lastReading(of: Self.dockerVMName)
             let kind = VMRestartPolicy.classify(
                 stopWasRequested: vmController?.stopWasRequested ?? true,
                 reachedRunning: vmController?.reachedRunning ?? false)
@@ -208,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             case .requested:
                 break
             case .crashed:
-                recoverFromUnexpectedStop(state)
+                recoverFromUnexpectedStop(state, resources: resources)
             case .failedToStart:
                 let reason: String
                 if case .failed(let message) = state { reason = message } else { reason = "it stopped while booting" }
@@ -227,7 +231,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The guest rebooted itself (kernel guard) or Virtualization failed:
     /// bring the engine back, unless it keeps dying.
-    private func recoverFromUnexpectedStop(_ state: VMState) {
+    private func recoverFromUnexpectedStop(_ state: VMState, resources: String) {
+        HostLog.write("VM stopped by itself (\(state)), resources: \(resources)")
         guard restartPolicy.allowRestart(at: ProcessInfo.processInfo.systemUptime) else {
             HostLog.write("VM keeps stopping — not restarting again (\(restartPolicy.maxRestarts) restarts within \(Int(restartPolicy.window / 60)) min)")
             dashboardStore.engineAlert = "The Docker VM stopped unexpectedly several times in a row, so DockZ stopped restarting it. Details are in host.log and console.*.log in the data folder."
@@ -244,8 +249,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             HostLog.write("engine unresponsive — restart limit reached, leaving the VM as is")
             return
         }
-        HostLog.write("engine unresponsive (no /_ping answer for a minute) — restarting the VM")
-        dashboardStore.engineAlert = "The Docker engine stopped responding, so DockZ restarted its VM. Containers with a restart policy come back by themselves."
+        // Read now: stopping the VM forgets what it had left.
+        let resources = dashboardStore.vmResources
+        HostLog.write("engine unresponsive (no /_ping answer for a minute) — restarting the VM "
+            + "(resources: \(resources.lastReading(of: Self.dockerVMName)))")
+        dashboardStore.engineAlert = ["The Docker engine stopped responding, so DockZ restarted its VM. Containers with a restart policy come back by themselves.",
+                                      resources.lowBeforeHang(Self.dockerVMName)].compactMap { $0 }.joined(separator: "\n\n")
         vmController.stop { [weak self] in self?.startVM() }
     }
 
@@ -292,15 +301,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         refreshMenu()
     }
 
+    /// Every running guest DockZ can run a script in: the Docker VM and the
+    /// Alpine machines (cloud images have no vsock shell).
+    private func guestShellTargets() -> [GuestClockSyncScheduler.Target] {
+        var targets = dashboardStore.machineManager.clockSyncTargets()
+        if let vmController, display.vmState == .running {
+            targets.insert(.init(name: Self.dockerVMName, connect: vmController.vsockConnector()), at: 0)
+        }
+        return targets
+    }
+
+    private func resourceTargets() -> [VMResourceWatch.Target] {
+        guestShellTargets().map {
+            .init(name: $0.name, isDockerVM: $0.name == Self.dockerVMName, connect: $0.connect)
+        }
+    }
+
     private func startClockSync() {
         let scheduler = GuestClockSyncScheduler(
             targets: { [weak self] in
-                guard let self else { return [] }
-                var targets = self.dashboardStore.machineManager.clockSyncTargets()
-                if let vmController = self.vmController, self.display.vmState == .running {
-                    targets.insert(.init(name: "Docker VM", connect: vmController.vsockConnector()), at: 0)
-                }
-                return targets
+                self?.guestShellTargets() ?? []
             },
             onZoneChange: { [weak self] in
                 // Only "follow this Mac" tracks the Mac; a chosen zone stays.
@@ -311,7 +331,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         clockSync = scheduler
     }
 
-    private static let dockerVMWatchdogName = "Docker VM"
+    private static let dockerVMName = "Docker VM"
 
     private func startNetworkWatchdog() {
         let watchdog = VMNetworkWatchdog(
@@ -319,7 +339,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 guard let self else { return [] }
                 var targets = self.dashboardStore.machineManager.networkRepairTargets()
                 if let vmController = self.vmController, self.display.dockerReady {
-                    targets.insert(.init(name: Self.dockerVMWatchdogName,
+                    targets.insert(.init(name: Self.dockerVMName,
                                          connect: vmController.vsockConnector(),
                                          reattach: { vmController.reattachNetwork(completion: $0) }), at: 0)
                 }
@@ -348,6 +368,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // The dashboard and the extensions react the instant the state
         // changes, not on the next poll (same state again: nothing happens).
         dashboardStore.localEngineChanged(to: display.engine)
+        dashboardStore.vmResources.forgetStopped()
     }
 
     // MARK: - Dashboard
@@ -376,10 +397,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             switch target {
             case .extensions: self?.openDashboardExtensions()
             case .appUpdate: self?.openAppUpdate()
+            case .vmResources: self?.openVMResources()
             }
         }
         extensions.notify = { notifier.post(title: $0, body: $1, target: .extensions) }
         extensions.startUpdateChecks()
+        dashboardStore.vmResources.notify = { notifier.post(title: $0, body: $1, target: .vmResources) }
         appUpdates.notify = { notifier.post(title: $0, body: $1, target: .appUpdate) }
         startAppUpdates(appUpdates) { [weak self] in
             if let maintenance = self?.display.diskMaintenance { return "\(maintenance) Update when it has finished." }
@@ -430,6 +453,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         openDashboard()
         let updates = dashboardStore.appUpdates
         Self.outsideMainQueue { updates.update() }
+    }
+
+    /// The warning may be gone by the time its notification is clicked.
+    private func openVMResources() {
+        dashboardStore.requestedSection = dashboardStore.vmResources.warnings.first?.section ?? .settings
+        openDashboard()
     }
 
     private func openDashboardExtensions() {

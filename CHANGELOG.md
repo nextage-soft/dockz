@@ -7,6 +7,10 @@ are taken from its section here.
 ## [Unreleased]
 
 ### Added
+- DockZ warns before a VM runs out of memory or disk space: a badge in the window's header, a
+  line in the menu bar and a notification, with what is left and what to do. It checks the
+  Docker VM and Alpine machines every 30 seconds, window open or not (machines from a cloud
+  image cannot be checked). A VM that fills up faster than that can still hang first.
 - Checkboxes in Containers, Images, Volumes and Networks: tick several rows (or a whole stack) to
   start, stop, restart or remove them together.
 - After the VM or Docker restarts, DockZ names the containers that ran before and did not come
@@ -15,6 +19,9 @@ are taken from its section here.
   when that app only takes `localhost`.
 
 ### Changed
+- When Docker stops answering and DockZ restarts the VM, the message says if the VM was low on
+  memory or disk at the last check, and `host.log` keeps that
+  reading, also when the VM stopped by itself.
 - A failed operation shows as a banner that goes by itself instead of a dialog that blocks the
   window.
 - Clicking a port opens the browser only when it speaks HTTP. The address of any other port (a

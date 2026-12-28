@@ -159,6 +159,7 @@ struct DashboardRootView: View {
                     .help(remote.summary)
             }
             Spacer()
+            VMResourceBadge(watch: store.vmResources) { store.requestedSection = $0.section }
             if let info = store.engineInfo {
                 Text("Docker \(info.serverVersion) · \(info.operatingSystem)")
                     .font(.caption)
