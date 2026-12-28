@@ -6,6 +6,7 @@ import SwiftUI
 /// official static binaries when the Mac has none.
 struct DockerCLISettingsSection: View {
     @ObservedObject var store: DashboardStore
+    @State private var confirmRemove = false
     @State private var installing = false
     @State private var status = ""
     @State private var refresh = 0
@@ -57,12 +58,18 @@ struct DockerCLISettingsSection: View {
                             }
                             .controlSize(.small)
                         }
-                        Button("Remove", role: .destructive) {
-                            DockerCLIInstaller.uninstall()
-                            try? ShellIntegrationInstaller.uninstall()
-                            refresh += 1
-                        }
-                        .controlSize(.small)
+                        Button("Remove…", role: .destructive) { confirmRemove = true }
+                            .controlSize(.small)
+                            .confirmationDialog("Remove the docker command installed by DockZ?",
+                                                isPresented: $confirmRemove, titleVisibility: .visible) {
+                                Button("Remove", role: .destructive) {
+                                    DockerCLIInstaller.uninstall()
+                                    try? ShellIntegrationInstaller.uninstall()
+                                    refresh += 1
+                                }
+                            } message: {
+                                Text("Its Terminal setup goes too. Containers are not affected.")
+                            }
                     }
                 }
             } else if installing {

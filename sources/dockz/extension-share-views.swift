@@ -58,6 +58,7 @@ struct ContainerAddressButtons: View {
     @ObservedObject var tailscale: TailscaleController
     @ObservedObject var cloudflare: CloudflareState
     let container: ContainerSummary
+    let problems: [PortProblem]
 
     var body: some View {
         let shared = ExtensionCatalog.all.compactMap { definition -> SharedBy? in
@@ -66,9 +67,10 @@ struct ContainerAddressButtons: View {
             return SharedBy(id: definition.id, share: share, links: links)
         }
         // No empty HStack: it would still get its parent's spacing.
-        if !container.publicTCPPorts.isEmpty || !shared.isEmpty {
+        if !container.publicTCPPorts.isEmpty || !shared.isEmpty
+            || problems.contains(where: { $0.isUDP && container.publicUDPPorts.contains($0.port) }) {
             HStack(spacing: 6) {
-                ForEach(container.publicTCPPorts, id: \.self) { port in PortBadge(port: port) }
+                LocalPortBadges(container: container, problems: problems)
                 ForEach(shared) { entry in linkButton(entry.share, entry.links) }
             }
         }

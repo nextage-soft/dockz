@@ -1,6 +1,6 @@
 import Foundation
 
-/// A Docker engine on a unix socket for tests: answers GETs from a table,
+/// A Docker engine on a unix socket for tests: answers from a table by path,
 /// one request per connection, and can hold its answers back.
 final class FakeDockerEngine {
     let path: String
@@ -8,6 +8,13 @@ final class FakeDockerEngine {
     private let lock = NSCondition()
     private var answers: [String: String]
     private var held = false
+    private var asked: [String] = []
+    /// Every request so far, as "METHOD path?query".
+    var requests: [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return asked
+    }
 
     init(_ answers: [String: String]) {
         self.answers = answers
@@ -62,10 +69,11 @@ final class FakeDockerEngine {
             request.append(contentsOf: buffer[0..<count])
         }
         let line = String(decoding: request, as: UTF8.self).split(separator: " ")
-        let asked = line.count > 1 ? String(line[1].split(separator: "?")[0]) : ""
+        let path = line.count > 1 ? String(line[1].split(separator: "?")[0]) : ""
         lock.lock()
+        asked.append(line.prefix(2).joined(separator: " "))
         while held { lock.wait() }
-        let body = answers.first { asked.hasSuffix($0.key) }?.value
+        let body = answers.first { path.hasSuffix($0.key) }?.value
         lock.unlock()
         let reply = "HTTP/1.1 \(body == nil ? "500 No" : "200 OK")\r\nContent-Type: application/json\r\n"
             + "Content-Length: \(body?.utf8.count ?? 0)\r\nConnection: close\r\n\r\n\(body ?? "")"

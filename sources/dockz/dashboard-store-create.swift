@@ -54,17 +54,6 @@ extension DashboardStore {
         }
     }
 
-    func pruneNetworks() {
-        run(busyKey: "prune-networks") { api, done in
-            api.requestData(method: "POST", path: "/networks/prune") { result in
-                switch result {
-                case .failure(let error): done(error.localizedDescription)
-                case .success: done(nil)
-                }
-            }
-        }
-    }
-
     func openNetworkInspect(_ network: NetworkSummary) {
         guard let api = requireAPI() else { return }
         api.inspectNetwork(id: network.id, completion: fromThisEngine { store, json in

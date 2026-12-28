@@ -206,7 +206,7 @@ extension TestRunner {
                     "udp forward: datagram relayed over the pinned interface and the reply returned")
     }
 
-    private static func boundPort(_ fd: Int32) -> UInt16 {
+    static func boundPort(_ fd: Int32) -> UInt16 {
         var storage = sockaddr_storage()
         var length = socklen_t(MemoryLayout<sockaddr_storage>.size)
         _ = withUnsafeMutablePointer(to: &storage) {

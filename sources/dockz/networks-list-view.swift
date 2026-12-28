@@ -2,8 +2,10 @@ import SwiftUI
 
 struct NetworksListView: View {
     @ObservedObject var store: DashboardStore
+    @State private var pendingRemoval: NetworkSummary?
     @State private var newNetworkName = ""
     @State private var searchText = ""
+    @State private var selection = ListSelection()
     @AppStorage("dockz.list.networks.scope") private var scope = "all"
 
     private let filter = ListFilters.networks
@@ -22,8 +24,21 @@ struct NetworksListView: View {
                 scope: $scope
             )
             Divider()
+            // Docker's own networks cannot be removed.
+            SelectionBar(selection: $selection, rows: filtered.filter { !$0.isBuiltin }.map(\.id)) {
+                Button("Remove…") {
+                    store.removalPlan = .chosen(networks: filtered.filter { !$0.isBuiltin && selection.contains($0.id) },
+                                                among: store.containers)
+                }
+                .disabled(store.removalBusy)
+            }
+            Divider()
             List(filtered) { network in
-                HStack {
+                HStack(spacing: 12) {
+                    SelectionBox(selection: $selection, rows: [network.id], name: network.name)
+                        .opacity(network.isBuiltin ? 0 : 1)
+                        .disabled(network.isBuiltin)
+                        .accessibilityHidden(network.isBuiltin)
                     VStack(alignment: .leading, spacing: 3) {
                         HStack(spacing: 6) {
                             Text(network.name).font(.headline)
@@ -52,11 +67,11 @@ struct NetworksListView: View {
                             .help("Inspect network")
                             if !network.isBuiltin {
                                 Button {
-                                    store.removeNetwork(network)
+                                    pendingRemoval = network
                                 } label: {
                                     Image(systemName: "trash")
                                 }
-                                .help("Remove network")
+                                .help("Remove network…")
                             }
                         }
                         .buttonStyle(.borderless)
@@ -81,11 +96,24 @@ struct NetworksListView: View {
                 }
                 .disabled(newNetworkName.trimmingCharacters(in: .whitespaces).isEmpty)
                 Spacer()
-                Button("Prune unused") { store.pruneNetworks() }
-                    .disabled(store.busyIDs.contains("prune-networks"))
+                Button("Prune unused…") { store.planRemoval([.networks]) }
+                    .disabled(store.removalBusy)
             }
             .padding(10)
         }
+        .confirmationDialog(
+            "Remove network \"\(pendingRemoval?.name ?? "")\"\(store.targetSuffix)?",
+            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Remove", role: .destructive) {
+                if let network = pendingRemoval { store.removeNetwork(network) }
+                pendingRemoval = nil
+            }
+        } message: {
+            Text("Stopped containers that use it cannot start until it exists again.")
+        }
+        .removalPreview(store)
         .navigationTitle("Networks")
         .sheet(item: $store.imageInspect) { payload in
             InspectJSONSheet(payload: payload) { store.imageInspect = nil }

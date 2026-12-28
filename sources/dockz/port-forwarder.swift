@@ -30,6 +30,12 @@ final class PortForwarder {
     /// (used for the menu-bar summary).
     var onPortsChanged: (([UInt16]) -> Void)?
 
+    /// Fires on an arbitrary queue with the "tcp/80"-style keys of the ports
+    /// that could not be bound, each time that changes. They are tried again on
+    /// every sync.
+    var onFailuresChanged: ((Set<String>) -> Void)?
+    private var toldFailures: Set<String> = []
+
     init(connectVsock: @escaping DockerSocketBridge.VsockConnect) {
         relay = VsockClientRelay(vsockPort: TCPPortForwardListener.guestAgentVsockPort,
                                  connectVsock: connectVsock, queue: queue)
@@ -52,6 +58,13 @@ final class PortForwarder {
         syncUDP(desired: desiredUDP)
         forgetFailures(notIn: desiredTCP, udp: desiredUDP)
         onPortsChanged?(tcpListeners.keys.sorted())
+        tellFailures()
+    }
+
+    private func tellFailures() {
+        guard reportedFailures != toldFailures else { return }
+        toldFailures = reportedFailures
+        onFailuresChanged?(reportedFailures)
     }
 
     /// Called on `queue` when a stopped listener has really closed its port.
@@ -71,6 +84,7 @@ final class PortForwarder {
             self.boundBindings.removeAll()
             self.reportedFailures.removeAll()
             self.onPortsChanged?([])
+            self.tellFailures()
         }
     }
 
@@ -88,6 +102,7 @@ final class PortForwarder {
             do {
                 tcpListeners[port] = try TCPPortForwardListener(port: port, binding: binding, relay: relay, queue: queue)
                 boundBindings["tcp/\(port)"] = binding
+                reportedFailures.remove("tcp/\(port)")
             } catch {
                 reportOnce("tcp/\(port)", address: binding.listenAddress, error: error)
             }
@@ -108,6 +123,7 @@ final class PortForwarder {
                     self?.udpTarget(guestAddress: binding.guestAddress)
                 }
                 boundBindings["udp/\(port)"] = binding
+                reportedFailures.remove("udp/\(port)")
             } catch {
                 reportOnce("udp/\(port)", address: binding.listenAddress, error: error)
             }

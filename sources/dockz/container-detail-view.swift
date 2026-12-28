@@ -59,9 +59,7 @@ struct ContainerDetailView: View {
                     Text("\(container.shortID)  ·  \(container.imageLabel)")
                         .font(.caption)
                         .foregroundStyle(.secondary)
-                    ForEach(container.publicTCPPorts, id: \.self) { port in
-                        PortBadge(port: port)
-                    }
+                    LocalPortBadges(container: container, problems: store.environments.isLocal ? store.portProblems : [])
                 }
             }
             Spacer()
