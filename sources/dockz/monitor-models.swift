@@ -19,6 +19,9 @@ enum MonitorParse {
         var uptimeSeconds: Double
         var diskUsedKiB: UInt64
         var diskSizeKiB: UInt64
+        /// What containers can still write. Less than size − used: ext4 keeps
+        /// a part for root. nil when df did not answer.
+        var diskAvailableKiB: UInt64?
     }
 
     /// Script sent over the vsock shell; each output line is recognised by its
@@ -60,6 +63,7 @@ enum MonitorParse {
                 // DISK <fs> <blocks> <used> <avail> …
                 snapshot.diskSizeKiB = UInt64(fields[2]) ?? 0
                 snapshot.diskUsedKiB = UInt64(fields[3]) ?? 0
+                if fields.count >= 5 { snapshot.diskAvailableKiB = UInt64(fields[4]) }
             }
         }
         return sawCPU && snapshot.memTotalKiB > 0 ? snapshot : nil

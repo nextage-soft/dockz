@@ -7,6 +7,7 @@ final class StatusMenuController: NSObject {
         var openDashboard: () -> Void
         var openExtensions: () -> Void
         var openAppUpdate: () -> Void
+        var openVMResources: () -> Void
         var startVM: () -> Void
         var stopVM: () -> Void
         var useDockerContext: () -> Void
@@ -37,6 +38,9 @@ final class StatusMenuController: NSObject {
 
     /// A newer DockZ, nil when there is none to tell about.
     var appUpdate: () -> String? = { nil }
+
+    /// VMs about to run out of memory or disk, one line each.
+    var resourceWarnings: () -> [VMResourceWarning] = { [] }
 
     private let statusItem: NSStatusItem
     private let menu = NSMenu()
@@ -74,6 +78,9 @@ final class StatusMenuController: NSObject {
         menu.addItem(dashboardItem)
         menu.addItem(.separator())
         menu.addItem(infoItem(title: "VM: \(vmStateLabel)"))
+        for warning in resourceWarnings() {
+            menu.addItem(actionItem(title: "⚠️ \(warning.title)…", action: #selector(openVMResources)))
+        }
         if display.diskImageMissing {
             menu.addItem(infoItem(title: "Disk image missing — run guest/build-guest-image.sh"))
         }
@@ -148,6 +155,7 @@ final class StatusMenuController: NSObject {
     @objc private func openDashboard() { actions.openDashboard() }
     @objc private func openExtensions() { actions.openExtensions() }
     @objc private func openAppUpdate() { actions.openAppUpdate() }
+    @objc private func openVMResources() { actions.openVMResources() }
     @objc private func startVM() { actions.startVM() }
     @objc private func stopVM() { actions.stopVM() }
     @objc private func useContext() { actions.useDockerContext() }

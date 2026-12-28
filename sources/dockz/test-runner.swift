@@ -35,6 +35,7 @@ enum TestRunner {
         tlsClientKeyFlow()
         listFilters()
         vmSupervisor()
+        vmResources()
         robustness()
         diskLimit()
         guestSync()

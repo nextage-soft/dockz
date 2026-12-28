@@ -262,6 +262,7 @@ final class DashboardStore: ObservableObject {
     let machineManager = MachineManager()
     let monitor = MonitorStore()
     let appUpdates = AppUpdateStore()
+    let vmResources = VMResourceWatch()
     /// Extensions run in the local Docker VM only.
     lazy var extensions: ExtensionStore = {
         let store = ExtensionStore()
