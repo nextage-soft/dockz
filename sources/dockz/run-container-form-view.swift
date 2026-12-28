@@ -83,6 +83,7 @@ struct RunContainerFormView: View {
             footer
         }
         .frame(width: 680, height: 720)
+        .noticeBanner(store)
     }
 
     // MARK: - Sections

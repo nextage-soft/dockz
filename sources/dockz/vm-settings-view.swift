@@ -14,6 +14,7 @@ struct VMSettingsView: View {
     @State private var snapshotName = ""
     @State private var snapshotRefresh = 0
     @State private var pendingRestore: DiskSnapshot?
+    @State private var pendingDelete: DiskSnapshot?
     @State private var launchAtLogin = LaunchAtLogin.isEnabled
     @State private var launchAtLoginError: String?
     @State private var showCleanup = false
@@ -172,8 +173,7 @@ struct VMSettingsView: View {
                             Button("Restore") { pendingRestore = snap }
                                 .controlSize(.small)
                             Button {
-                                store.hostActions?.deleteSnapshot(snap.id)
-                                snapshotRefresh += 1
+                                pendingDelete = snap
                             } label: {
                                 Image(systemName: "trash")
                             }
@@ -230,6 +230,17 @@ struct VMSettingsView: View {
             }
         } message: {
             Text("The VM stops, its disk is rolled back to this snapshot, then restarts. Unsaved changes since the snapshot are lost.")
+        }
+        .confirmationDialog(
+            "Delete snapshot \"\(pendingDelete?.name ?? "")\"?",
+            isPresented: Binding(get: { pendingDelete != nil }, set: { if !$0 { pendingDelete = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Delete — it cannot be restored any more", role: .destructive) {
+                if let snap = pendingDelete { store.hostActions?.deleteSnapshot(snap.id) }
+                pendingDelete = nil
+                snapshotRefresh += 1
+            }
         }
         .confirmationDialog(
             "Shrink the VM disk to \(Int(diskLimitGB)) GB?",

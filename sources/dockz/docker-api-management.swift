@@ -68,6 +68,12 @@ extension DockerAPIClient {
         }
     }
 
+    /// What the engine says went wrong.
+    static func errorMessage(_ response: RawHTTPCall.Response) -> String {
+        let object = try? JSONSerialization.jsonObject(with: response.body) as? [String: Any]
+        return object?["message"] as? String ?? "HTTP \(response.status)"
+    }
+
     // MARK: - Actions (completion: error message or nil on success)
 
     private func expectSuccess(method: String, path: String, completion: @escaping (String?) -> Void) {
@@ -78,8 +84,7 @@ extension DockerAPIClient {
             case .success(let response) where response.status < 300:
                 completion(nil)
             case .success(let response):
-                let message = (try? JSONSerialization.jsonObject(with: response.body) as? [String: Any])?["message"] as? String
-                completion(message ?? "HTTP \(response.status)")
+                completion(Self.errorMessage(response))
             }
         }
     }
@@ -96,16 +101,8 @@ extension DockerAPIClient {
         expectSuccess(method: "DELETE", path: "/images/\(id)", completion: completion)
     }
 
-    func pruneImages(completion: @escaping (String?) -> Void) {
-        expectSuccess(method: "POST", path: "/images/prune", completion: completion)
-    }
-
     func removeVolume(name: String, completion: @escaping (String?) -> Void) {
         expectSuccess(method: "DELETE", path: "/volumes/\(name)", completion: completion)
-    }
-
-    func pruneVolumes(completion: @escaping (String?) -> Void) {
-        expectSuccess(method: "POST", path: "/volumes/prune", completion: completion)
     }
 
     // MARK: - Clean up (space-freeing prunes)
@@ -120,8 +117,7 @@ extension DockerAPIClient {
             case .success(let response) where (200..<300).contains(response.status):
                 completion(nil, Self.spaceReclaimed(response.body))
             case .success(let response):
-                let message = (try? JSONSerialization.jsonObject(with: response.body) as? [String: Any])?["message"] as? String
-                completion(message ?? "HTTP \(response.status)", 0)
+                completion(Self.errorMessage(response), 0)
             }
         }
     }
@@ -157,8 +153,7 @@ extension DockerAPIClient {
                 if (200..<300).contains(response.status) {
                     completion(nil)
                 } else {
-                    let message = (try? JSONSerialization.jsonObject(with: response.body) as? [String: Any])?["message"] as? String
-                    completion(message ?? "HTTP \(response.status)")
+                    completion(Self.errorMessage(response))
                 }
             }
         }

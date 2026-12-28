@@ -422,6 +422,7 @@ private struct BaseImagesSheet: View {
     @ObservedObject var manager: MachineManager
     @Binding var showBuildOutput: Bool
     @Environment(\.dismiss) private var dismiss
+    @State private var pendingRemoval: MachineDistro?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -453,6 +454,18 @@ private struct BaseImagesSheet: View {
             }
         }
         .frame(width: 560, height: 480)
+        .confirmationDialog(
+            "Remove the \(pendingRemoval?.displayName ?? "") base image?",
+            isPresented: Binding(get: { pendingRemoval != nil }, set: { if !$0 { pendingRemoval = nil } }),
+            titleVisibility: .visible
+        ) {
+            Button("Remove", role: .destructive) {
+                if let distro = pendingRemoval { manager.deleteBase(distro.id) }
+                pendingRemoval = nil
+            }
+        } message: {
+            Text("New machines need it to be prepared again.")
+        }
     }
 
     private func row(_ distro: MachineDistro) -> some View {
@@ -468,12 +481,12 @@ private struct BaseImagesSheet: View {
             Spacer()
             if built {
                 Button(role: .destructive) {
-                    manager.deleteBase(distro.id)
+                    pendingRemoval = distro
                 } label: {
                     Image(systemName: "trash")
                 }
                 .buttonStyle(.borderless)
-                .help("Remove base image")
+                .help("Remove base image…")
             } else {
                 Button(distro.isCloudImage ? "Download" : "Build") {
                     showBuildOutput = true

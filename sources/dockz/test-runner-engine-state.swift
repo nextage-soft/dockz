@@ -188,8 +188,7 @@ extension TestRunner {
         let actions: [(String, () -> Void)] = [
             ("start container", { store.containerAction("start", web) }),
             ("remove container", { store.removeContainer(web) }),
-            ("prune images", { store.pruneImages() }),
-            ("prune volumes", { store.pruneVolumes() }),
+            ("bulk removal", { store.planRemoval([.images, .volumes]) }),
             ("run container", { store.runContainer(form) { expect(!$0, "engine off: run container reports failure") } }),
             ("pull image", { store.pullImage(reference: "nginx") }),
             ("terminal", { store.openContainerTerminal(web) }),

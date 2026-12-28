@@ -5,6 +5,7 @@ struct ContainersListView: View {
     @State private var logsContainer: ContainerSummary?
     @State private var showRunForm = false
     @State private var searchText = ""
+    @State private var selection = ListSelection()
     @State private var pendingRemoval: ContainerSummary?
     @State private var collapsedStacks: Set<String> = []
     @AppStorage("dockz.list.containers.scope") private var scope = "all"
@@ -59,6 +60,8 @@ struct ContainersListView: View {
                         .help("Run a new container (⌘N)")
                     }
                     Divider()
+                    SelectionBar(selection: $selection, rows: visible.map(\.id)) { selectionActions }
+                    Divider()
                     if visible.isEmpty {
                         noMatches
                     } else {
@@ -82,6 +85,7 @@ struct ContainersListView: View {
                 }
             }
         }
+        .removalPreview(store)
         .navigationTitle("Containers")
         .sheet(item: $logsContainer) { container in
             LogsSheet(title: container.name, store: store, container: container)
@@ -103,6 +107,15 @@ struct ContainersListView: View {
         }
     }
 
+    @ViewBuilder private var selectionActions: some View {
+        let picked = visible.filter { selection.contains($0.id) && !store.busyIDs.contains($0.id) }
+        let idle = picked.filter { !$0.isRunning && $0.state != "restarting" }, active = picked.filter { !$0.isStopped }
+        Button("Start") { store.containerActions("start", idle) }.disabled(idle.isEmpty)
+        Button("Stop") { store.containerActions("stop", active) }.disabled(active.isEmpty)
+        Button("Restart") { store.containerActions("restart", active) }.disabled(active.isEmpty)
+        Button("Remove…") { store.removalPlan = .chosen(containers: picked, among: store.containers) }.disabled(picked.isEmpty)
+    }
+
     private func row(_ container: ContainerSummary) -> some View {
         ContainerRow(
             container: container,
@@ -112,7 +125,9 @@ struct ContainersListView: View {
             onLogs: { logsContainer = container },
             onEdit: { store.beginEditContainer(container) },
             onOpen: { store.openDetail(for: container) },
-            extensions: store.environments.isLocal ? store.extensions : nil
+            extensions: store.environments.isLocal ? store.extensions : nil,
+            portProblems: store.environments.isLocal ? store.portProblems : [],
+            selection: $selection
         )
         .listRowSeparator(.hidden)
     }
@@ -122,26 +137,29 @@ struct ContainersListView: View {
         let key = project ?? ""
         let collapsed = collapsedStacks.contains(key)
         let running = members.filter(\.isRunning).count
-        return Button {
-            if collapsed { collapsedStacks.remove(key) } else { collapsedStacks.insert(key) }
-        } label: {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right")
-                    .font(.caption2.weight(.bold))
-                    .rotationEffect(.degrees(collapsed ? 0 : 90))
-                    .foregroundStyle(.secondary)
-                Image(systemName: project == nil ? "shippingbox" : "rectangle.3.group")
-                    .foregroundStyle(.secondary)
-                Text(project ?? "Standalone containers")
-                    .font(.callout.weight(.semibold))
-                Text("\(running)/\(members.count) running")
-                    .font(.caption)
-                    .foregroundStyle(running == members.count ? Color.green : .secondary)
-                Spacer()
+        return HStack(spacing: 8) {
+            SelectionBox(selection: $selection, rows: members.map(\.id), name: project ?? "standalone containers")
+            Button {
+                if collapsed { collapsedStacks.remove(key) } else { collapsedStacks.insert(key) }
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "chevron.right")
+                        .font(.caption2.weight(.bold))
+                        .rotationEffect(.degrees(collapsed ? 0 : 90))
+                        .foregroundStyle(.secondary)
+                    Image(systemName: project == nil ? "shippingbox" : "rectangle.3.group")
+                        .foregroundStyle(.secondary)
+                    Text(project ?? "Standalone containers")
+                        .font(.callout.weight(.semibold))
+                    Text("\(running)/\(members.count) running")
+                        .font(.caption)
+                        .foregroundStyle(running == members.count ? Color.green : .secondary)
+                    Spacer()
+                }
+                .contentShape(Rectangle())
             }
-            .contentShape(Rectangle())
+            .buttonStyle(.plain)
         }
-        .buttonStyle(.plain)
     }
 
     private var noMatches: some View {
@@ -171,10 +189,13 @@ private struct ContainerRow: View {
     let onOpen: () -> Void
     /// The local engine's extensions, nil for a remote one.
     let extensions: ExtensionStore?
+    var portProblems: [PortProblem] = []
+    @Binding var selection: ListSelection
     @State private var hovering = false
 
     var body: some View {
         HStack(spacing: 12) {
+            SelectionBox(selection: $selection, rows: [container.id], name: container.name)
             ContainerAvatar(name: container.name, running: container.isRunning, imageRef: container.image)
             VStack(alignment: .leading, spacing: 4) {
                 HStack(spacing: 8) {
@@ -197,13 +218,9 @@ private struct ContainerRow: View {
                 .foregroundStyle(.secondary)
                 if let extensions {
                     ContainerAddressButtons(extensions: extensions, tailscale: extensions.tailscale,
-                                            cloudflare: extensions.cloudflare, container: container)
+                                            cloudflare: extensions.cloudflare, container: container, problems: portProblems)
                 } else if !container.publicTCPPorts.isEmpty {
-                    HStack(spacing: 6) {
-                        ForEach(container.publicTCPPorts, id: \.self) { port in
-                            PortBadge(port: port)
-                        }
-                    }
+                    HStack(spacing: 6) { LocalPortBadges(container: container) }
                 }
             }
             Spacer()
@@ -350,29 +367,6 @@ struct HealthChip: View {
             .padding(.vertical, 2)
             .background(Capsule().fill(color.opacity(0.16)))
             .foregroundStyle(color)
-    }
-}
-
-struct PortBadge: View {
-    let port: Int
-
-    var body: some View {
-        Button {
-            if let url = URL(string: "http://localhost:" + String(port)) {
-                NSWorkspace.shared.open(url)
-            }
-        } label: {
-            // String(port), not \(port): SwiftUI Text localizes Int
-            // interpolation (5432 would render as "5.432").
-            Label(":" + String(port), systemImage: "globe")
-                .font(.caption2.weight(.medium))
-                .padding(.horizontal, 7)
-                .padding(.vertical, 2)
-                .background(Capsule().fill(Color.blue.opacity(0.14)))
-                .foregroundStyle(.blue)
-        }
-        .buttonStyle(.plain)
-        .help("Open localhost:\(port) in the browser")
     }
 }
 

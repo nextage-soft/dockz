@@ -26,18 +26,22 @@ final class DockerAPIClient {
         let guestAddress: String
     }
 
-    /// Published host ports of all running containers, split by protocol.
+    /// Published host ports of all running containers, of one protocol.
     typealias PortBindings = [UInt16: PortBinding]
 
-    func listPublishedPorts(completion: @escaping (_ tcp: PortBindings, _ udp: PortBindings) -> Void) {
-        get("/containers/json") { result in
-            guard case .success(let response) = result, response.status == 200,
-                  let containers = try? JSONSerialization.jsonObject(with: response.body) as? [[String: Any]] else {
-                completion([:], [:])
-                return
-            }
-            let bindings = Self.publishedPortBindings(containers)
-            completion(bindings.tcp, bindings.udp)
+    struct EngineContainers {
+        let all: [ContainerSummary]
+        let tcp: PortBindings
+        let udp: PortBindings
+    }
+
+    /// Every container and the ports they publish, nil when the engine did
+    /// not answer: that must not close the ports of containers that run.
+    func containersWithPorts(completion: @escaping (EngineContainers?) -> Void) {
+        listJSON("/containers/json?all=true") { list in
+            guard let list else { return completion(nil) }
+            let bindings = Self.publishedPortBindings(list)
+            completion(.init(all: list.compactMap(ContainerSummary.init), tcp: bindings.tcp, udp: bindings.udp))
         }
     }
 

@@ -6,6 +6,28 @@ are taken from its section here.
 
 ## [Unreleased]
 
+### Added
+- Checkboxes in Containers, Images, Volumes and Networks: tick several rows (or a whole stack) to
+  start, stop, restart or remove them together.
+- After the VM or Docker restarts, DockZ names the containers that ran before and did not come
+  back, with a Start All button.
+- A published port that another app has is marked on its container, with the app's name, also
+  when that app only takes `localhost`.
+
+### Changed
+- A failed operation shows as a banner that goes by itself instead of a dialog that blocks the
+  window.
+- Clicking a port opens the browser only when it speaks HTTP. The address of any other port (a
+  database) is copied.
+- Prune and Clean Up show the list of what will be removed and wait for you to confirm. Only what
+  is listed is removed.
+- Removing a network, a VM snapshot, a base image or the docker command asks first.
+
+### Fixed
+- Pruning networks no longer takes the networks of stopped containers, which could not start
+  again without them.
+- One unanswered request to Docker no longer closes every published port for a few seconds.
+
 ## [0.4.0] - 2026-12-22
 
 ### Added
