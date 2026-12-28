@@ -29,7 +29,12 @@ final class DashboardStore: ObservableObject {
     @Published var volumes: [VolumeSummary] = []
     @Published var networks: [NetworkSummary] = []
     @Published var busyIDs: Set<String> = []
+    /// An operation that failed: a banner that goes by itself.
     @Published var lastError: String?
+    /// Something that happened to the whole VM: an alert that waits.
+    @Published var engineAlert: String?
+    /// Published ports of the local VM that do not lead to their container.
+    @Published var portProblems: [PortProblem] = []
 
     // Detail page state
     @Published var selectedContainer: ContainerSummary?
@@ -51,7 +56,8 @@ final class DashboardStore: ObservableObject {
     @Published var reclaimResult = ""
 
     // Clean up (prune images / build cache / …, then reclaim)
-    @Published var cleanupBusy = false
+    /// What the user is asked to confirm before it is removed.
+    @Published var removalPlan: RemovalPlan?
     @Published var cleanupResult = ""
 
     /// Whether this Mac's Docker VM can be used, pushed by the AppDelegate
@@ -220,6 +226,7 @@ final class DashboardStore: ObservableObject {
         imageInspect = nil
         busyIDs = []
         cleanupResult = ""
+        removalPlan = nil
         monitor.resetForEngineChange()
     }
 
@@ -263,6 +270,7 @@ final class DashboardStore: ObservableObject {
     let monitor = MonitorStore()
     let appUpdates = AppUpdateStore()
     let vmResources = VMResourceWatch()
+    let restartReminder = RestartReminder()
     /// Extensions run in the local Docker VM only.
     lazy var extensions: ExtensionStore = {
         let store = ExtensionStore()

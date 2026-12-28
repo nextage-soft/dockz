@@ -177,7 +177,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         guard vmController == nil, display.diskMaintenance == nil else { return }
         if DiskShrinker.recoverInterruptedShrink(disk: paths.diskImage) {
-            dashboardStore.lastError = "DockZ quit while shrinking the disk, so the shrink was undone. The disk is back to its earlier size."
+            dashboardStore.engineAlert = "DockZ quit while shrinking the disk, so the shrink was undone. The disk is back to its earlier size."
         }
         ensureDiskLimit()
         let controller = VMController(paths: paths, settings: settings)
@@ -206,6 +206,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             display.dockerReady = false
             display.guestIP = nil
             display.forwardedPorts = []
+            dashboardStore.portProblems = []
+            dashboardStore.restartReminder.engineLeaving()
             switch kind {
             case .requested:
                 break
@@ -215,10 +217,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let reason: String
                 if case .failed(let message) = state { reason = message } else { reason = "it stopped while booting" }
                 HostLog.write("VM failed to start (\(reason)) — not retrying")
-                dashboardStore.lastError = "The Docker VM could not start: \(reason)"
+                dashboardStore.engineAlert = "The Docker VM could not start: \(reason)"
             }
-        case .starting, .stopping:
+        case .starting:
             break
+        case .stopping:
+            dashboardStore.restartReminder.engineLeaving()
         }
         refreshMenu()
     }
@@ -231,7 +235,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         HostLog.write("VM stopped by itself (\(state)), resources: \(resources)")
         guard restartPolicy.allowRestart(at: ProcessInfo.processInfo.systemUptime) else {
             HostLog.write("VM keeps stopping — not restarting again (\(restartPolicy.maxRestarts) restarts within \(Int(restartPolicy.window / 60)) min)")
-            dashboardStore.lastError = "The Docker VM stopped unexpectedly several times in a row, so DockZ stopped restarting it. Details are in host.log and console.*.log in the data folder."
+            dashboardStore.engineAlert = "The Docker VM stopped unexpectedly several times in a row, so DockZ stopped restarting it. Details are in host.log and console.*.log in the data folder."
             return
         }
         HostLog.write("unexpected stop (\(state)) — restarting the VM")
@@ -249,8 +253,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let resources = dashboardStore.vmResources
         HostLog.write("engine unresponsive (no /_ping answer for a minute) — restarting the VM "
             + "(resources: \(resources.lastReading(of: Self.dockerVMName)))")
-        dashboardStore.lastError = ["The Docker engine stopped responding, so DockZ restarted its VM. Containers with a restart policy come back by themselves.",
-                                    resources.lowBeforeHang(Self.dockerVMName)].compactMap { $0 }.joined(separator: "\n\n")
+        dashboardStore.engineAlert = ["The Docker engine stopped responding, so DockZ restarted its VM. Containers with a restart policy come back by themselves.",
+                                      resources.lowBeforeHang(Self.dockerVMName)].compactMap { $0 }.joined(separator: "\n\n")
         vmController.stop { [weak self] in self?.startVM() }
     }
 
@@ -258,10 +262,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let vmController else { return }
         let coordinator = DockerBringupCoordinator(vm: vmController, paths: paths)
         coordinator.onUpdate = { [weak self] in self?.bringupUpdated() }
+        coordinator.onContainers = { [weak self] in self?.dashboardStore.restartReminder.observe($0) }
         bringup = coordinator
         coordinator.start()
         if let problem = coordinator.setupError {
-            dashboardStore.lastError = problem
+            dashboardStore.engineAlert = problem
         }
     }
 
@@ -270,6 +275,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Guest clock zone is not persisted in a way we control across image
         // rebuilds, so push it every time the engine comes up.
         if bringup.dockerReady && !display.dockerReady {
+            dashboardStore.restartReminder.engineUp()
             pushGuestTimeZone(completion: nil)
             clockSync?.syncAll(.bringUp)
             if let connect = vmController?.vsockConnector() {
@@ -291,6 +297,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         display.dockerReady = bringup.dockerReady
         display.guestIP = bringup.guestIP
         display.forwardedPorts = bringup.forwardedPorts
+        if dashboardStore.portProblems != bringup.portProblems { dashboardStore.portProblems = bringup.portProblems }
         refreshMenu()
     }
 
@@ -624,7 +631,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     HostLog.write("disk shrink to \(limitGB) GB failed: \(error.localizedDescription)")
                     self.settings.diskLimitGB = Int(current / DiskLimit.bytesPerGB)
                     self.settings.save(to: self.paths)
-                    self.dashboardStore.lastError = "The disk was not shrunk to \(limitGB) GB and is unchanged. \(error.localizedDescription)"
+                    self.dashboardStore.engineAlert = "The disk was not shrunk to \(limitGB) GB and is unchanged. \(error.localizedDescription)"
                 }
                 done()
             }

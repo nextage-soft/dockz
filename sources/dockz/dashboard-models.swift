@@ -24,6 +24,8 @@ struct ContainerSummary: Identifiable, Equatable {
 
     var shortID: String { String(id.prefix(12)) }
     var isRunning: Bool { state == "running" }
+    /// Not paused or restarting: Docker counts those as in use.
+    var isStopped: Bool { ["created", "exited", "dead"].contains(state) }
 
     init?(dict: [String: Any]) {
         guard let id = dict["Id"] as? String else { return nil }
@@ -55,6 +57,9 @@ struct ContainerSummary: Identifiable, Equatable {
             }
         }
         publicTCPPorts = publicPorts.sorted()
+        publicUDPPorts = Set((dict["Ports"] as? [[String: Any]] ?? []).compactMap { entry in
+            (entry["Type"] as? String) == "udp" ? entry["PublicPort"] as? Int : nil
+        }).sorted()
         var privatePorts: Set<Int> = []
         for entry in (dict["Ports"] as? [[String: Any]] ?? []) {
             if (entry["Type"] as? String ?? "tcp") == "tcp", let privatePort = entry["PrivatePort"] as? Int {
@@ -63,6 +68,7 @@ struct ContainerSummary: Identifiable, Equatable {
         }
         privateTCPPorts = privatePorts.sorted()
         let networks = ((dict["NetworkSettings"] as? [String: Any])?["Networks"] as? [String: [String: Any]]) ?? [:]
+        networkNames = networks.keys.sorted()
         networkIPv4Addresses = networks.keys.sorted().compactMap { name in
             guard let address = networks[name]?["IPAddress"] as? String, !address.isEmpty else { return nil }
             return address
@@ -70,6 +76,8 @@ struct ContainerSummary: Identifiable, Equatable {
         networkMode = (dict["HostConfig"] as? [String: Any])?["NetworkMode"] as? String
     }
 
+    /// Networks it is attached to, also while it is stopped.
+    let networkNames: [String]
     /// TCP ports the container declares (EXPOSE or published), inside it.
     let privateTCPPorts: [Int]
     /// The container's IPv4 address on each of its networks, by network name.
@@ -86,6 +94,7 @@ struct ContainerSummary: Identifiable, Equatable {
 
     /// Host ports reachable at localhost (clickable in the UI).
     let publicTCPPorts: [Int]
+    let publicUDPPorts: [Int]
 
     /// docker compose project/service labels (nil for plain containers).
     var composeProject: String? {
@@ -192,6 +201,9 @@ struct VolumeSummary: Identifiable, Equatable {
     let name: String
     let driver: String
     let mountpoint: String
+    /// Made by Docker for a container that asked for a volume without naming
+    /// it. Engines before 23 leave no label, only a 64-digit hex name.
+    let isAnonymous: Bool
 
     var id: String { name }
 
@@ -200,6 +212,8 @@ struct VolumeSummary: Identifiable, Equatable {
         self.name = name
         driver = dict["Driver"] as? String ?? ""
         mountpoint = dict["Mountpoint"] as? String ?? ""
+        isAnonymous = (dict["Labels"] as? [String: String])?["com.docker.volume.anonymous"] != nil
+            || (name.count == 64 && name.allSatisfy { $0.isHexDigit && !$0.isUppercase })
     }
 }
 
@@ -210,7 +224,8 @@ struct NetworkSummary: Identifiable, Equatable {
     let scope: String
 
     var shortID: String { String(id.prefix(12)) }
-    var isBuiltin: Bool { ["bridge", "host", "none"].contains(name) }
+    /// Docker's own. On Windows engines that is "nat", with the driver of that name.
+    var isBuiltin: Bool { ["bridge", "host", "none"].contains(name) || (name == "nat" && driver == "nat") }
 
     init?(dict: [String: Any]) {
         guard let id = dict["Id"] as? String, let name = dict["Name"] as? String else { return nil }

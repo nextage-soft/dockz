@@ -41,6 +41,46 @@ extension DashboardStore {
         run(busyKey: container.id) { api, done in api.containerAction(verb, id: container.id, completion: done) }
     }
 
+    /// One action on several containers: started one after another, oldest
+    /// first (a database before what needs it), otherwise all at once.
+    func containerActions(_ verb: String, _ containers: [ContainerSummary]) {
+        guard !containers.isEmpty, let api = requireAPI() else { return }
+        let session = engineSession
+        let ids = containers.map(\.id)
+        busyIDs.formUnion(ids)
+        var failures: [String] = []
+        func act(_ container: ContainerSummary, _ done: @escaping () -> Void) {
+            // Docker refuses to "start" a paused container.
+            let verb = verb == "start" && container.state == "paused" ? "unpause" : verb
+            api.containerAction(verb, id: container.id) { error in
+                DispatchQueue.main.async {
+                    if let error { failures.append("\(container.name): \(error)") }
+                    done()
+                }
+            }
+        }
+        func finish() {
+            if let first = failures.first {
+                lastError = failures.count == 1 ? "Could not \(verb) \(first)"
+                    : "Could not \(verb) \(failures.count) of \(containers.count) containers. The first: \(first)"
+            }
+            guard engineSession == session else { return }
+            busyIDs.subtract(ids)
+            refreshAll()
+        }
+        if verb == "start" {
+            var queue = containers.sorted { $0.created < $1.created }[...]
+            func next() {
+                guard let container = queue.popFirst() else { return finish() }
+                act(container, next)
+            }
+            next()
+        } else {
+            var left = containers.count
+            containers.forEach { act($0) { left -= 1; if left == 0 { finish() } } }
+        }
+    }
+
     func removeContainer(_ container: ContainerSummary) {
         run(busyKey: container.id) { api, done in api.removeContainer(id: container.id, completion: done) }
     }
@@ -49,16 +89,8 @@ extension DashboardStore {
         run(busyKey: image.id) { api, done in api.removeImage(id: image.id, completion: done) }
     }
 
-    func pruneImages() {
-        run(busyKey: "prune-images") { api, done in api.pruneImages(completion: done) }
-    }
-
     func removeVolume(_ volume: VolumeSummary) {
         run(busyKey: volume.id) { api, done in api.removeVolume(name: volume.name, completion: done) }
-    }
-
-    func pruneVolumes() {
-        run(busyKey: "prune-volumes") { api, done in api.pruneVolumes(completion: done) }
     }
 
     func fetchLogs(for container: ContainerSummary, completion: @escaping (String) -> Void) {

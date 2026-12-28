@@ -55,6 +55,7 @@ struct DashboardRootView: View {
                 VStack(spacing: 0) {
                     headerBar
                     Divider()
+                    RestartReminderBanner(store: store, reminder: store.restartReminder)
                     detailView
                 }
                 .frame(minWidth: 620, maxWidth: .infinity, maxHeight: .infinity)
@@ -86,10 +87,11 @@ struct DashboardRootView: View {
         .sheet(item: $store.duplicatePayload) { payload in
             RunContainerFormView(store: store, mode: .duplicate(payload.form))
         }
-        .alert("Docker error", isPresented: errorBinding) {
+        .noticeBanner(store, waitsForSheets: true)
+        .alert("Docker VM", isPresented: alertBinding) {
             Button("OK", role: .cancel) {}
         } message: {
-            Text(store.lastError ?? "")
+            Text(store.engineAlert ?? "")
         }
         .modifier(SharePromptAlert(extensions: store.extensions))
         .onAppear {
@@ -405,10 +407,10 @@ struct DashboardRootView: View {
         }
     }
 
-    private var errorBinding: Binding<Bool> {
+    private var alertBinding: Binding<Bool> {
         Binding(
-            get: { store.lastError != nil },
-            set: { if !$0 { store.lastError = nil } }
+            get: { store.engineAlert != nil },
+            set: { if !$0 { store.engineAlert = nil } }
         )
     }
 }

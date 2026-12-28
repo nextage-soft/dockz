@@ -27,6 +27,11 @@ final class DockerBringupCoordinator {
     private(set) var guestIP: String?
     var apiClient: DockerAPIClient? { dockerReady ? api : nil }
     private(set) var forwardedPorts: [UInt16] = []
+    private let portWatch = PortProblemWatch()
+    var portProblems: [PortProblem] { portWatch.problems }
+    /// Every container of the engine, each time they are read. Not called
+    /// once the VM is on its way down.
+    var onContainers: (([ContainerSummary]) -> Void)?
     /// Set when part of the bring-up failed in a way the user must see.
     private(set) var setupError: String?
     var onUpdate: (() -> Void)?
@@ -69,6 +74,11 @@ final class DockerBringupCoordinator {
                 self?.onUpdate?()
             }
         }
+
+        forwarder.onFailuresChanged = { [weak self] failed in
+            DispatchQueue.main.async { self?.portWatch.update(failed: failed) }
+        }
+        portWatch.onChange = { [weak self] in self?.onUpdate?() }
 
         // The engine answers about 3 s after the guest kernel starts: polling
         // every 2 s added up to 2 s to every VM start. A ping is one vsock
@@ -199,8 +209,15 @@ final class DockerBringupCoordinator {
 
     private func reconcilePorts() {
         guard dockerReady, !stopped else { return }
-        api?.listPublishedPorts { [weak self] tcp, udp in
-            self?.forwarder.sync(tcp: tcp, udp: udp)
+        api?.containersWithPorts { [weak self] answer in
+            guard let answer else { return }
+            DispatchQueue.main.async {
+                // The guest stops the containers on its way down.
+                guard let self, !self.stopped, self.vm.state == .running else { return }
+                self.forwarder.sync(tcp: answer.tcp, udp: answer.udp)
+                self.portWatch.update(tcp: Set(answer.tcp.keys))
+                self.onContainers?(answer.all)
+            }
         }
     }
 }

@@ -19,69 +19,6 @@ extension DashboardStore {
         detailLogs = ""
     }
 
-    // MARK: - Clean up
-
-    /// What the cleanup panel may prune. Volumes hold user data and stopped
-    /// containers may be restarted later, so those default to off.
-    struct CleanupOptions {
-        var unusedImages = true
-        var buildCache = true
-        var stoppedContainers = false
-        var unusedNetworks = false
-        var unusedVolumes = false
-    }
-
-    /// Prunes the selected categories in sequence, totals docker's
-    /// SpaceReclaimed, then runs the disk reclaim so the freed blocks actually
-    /// return to the Mac (prune alone only frees space inside the VM).
-    func cleanUp(_ options: CleanupOptions) {
-        guard !cleanupBusy else { return }
-        guard let api = apiProvider() else {
-            cleanupResult = localEngine.unavailableMessage
-            return
-        }
-        // Where it runs, taken now: another environment may be shown when it ends.
-        let local = environments.isLocal
-        let place = environments.selected.map { "on \($0.name)" } ?? "inside the VM"
-        cleanupBusy = true
-        cleanupResult = ""
-
-        var steps: [(label: String, path: String)] = []
-        if options.stoppedContainers { steps.append(("stopped containers", "/containers/prune")) }
-        if options.unusedImages {
-            steps.append(("unused images", "/images/prune?filters=\(DockerAPIClient.unusedImagesFilter)"))
-        }
-        if options.buildCache { steps.append(("build cache", "/build/prune?all=1")) }
-        if options.unusedNetworks { steps.append(("unused networks", "/networks/prune")) }
-        if options.unusedVolumes { steps.append(("unused volumes", "/volumes/prune")) }
-
-        var remaining = steps
-        var totalBytes: UInt64 = 0
-        var firstError: String?
-        func next() {
-            guard let step = remaining.first else {
-                DispatchQueue.main.async { [weak self] in
-                    guard let self else { return }
-                    self.cleanupBusy = false
-                    self.cleanupResult = firstError.map { "Cleanup ran with an error: \($0)" }
-                        ?? "Freed \(DiskUsage.format(totalBytes)) \(place)" + (local ? " — reclaiming for your Mac…" : ".")
-                    self.refreshAll()
-                    // Only the local VM's sparse disk lives on this Mac; give its
-                    // space back in the same click. A remote host's disk is its own.
-                    if firstError == nil && local { self.reclaimDiskSpace() }
-                }
-                return
-            }
-            remaining.removeFirst()
-            api.prune(step.path) { error, reclaimed in
-                totalBytes += reclaimed
-                if let error, firstError == nil { firstError = "\(step.label): \(error)" }
-                next()
-            }
-        }
-        next()
-    }
-
     // MARK: - Disk reclaim
 
     /// Blocks freed inside the VM (deleted images, pruned build cache) stay
@@ -232,7 +169,10 @@ extension DashboardStore {
         sleep 2
         rc-service docker status | head -n1
         """
+        // dockerd stops every container, and those without a restart policy stay down.
+        restartReminder.engineLeaving()
         GuestShellRunner.run(script: script, connect: connect, completion: fromLocalVM { store, output in
+            store.restartReminder.engineUp()
             if output != nil { store.loadedEngineConfig = text }
             store.engineStatus = output.map { "daemon.json applied — \($0)" } ?? "Apply failed (see console.log)"
             if store.environments.isLocal { store.refreshAll() }

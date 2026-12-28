@@ -4,6 +4,7 @@ struct ImagesListView: View {
     @ObservedObject var store: DashboardStore
     @State private var pullReference = ""
     @State private var searchText = ""
+    @State private var selection = ListSelection()
     @State private var pendingRemoval: ImageSummary?
     @AppStorage("dockz.list.images.scope") private var scope = "all"
     @AppStorage("dockz.list.images.sort") private var sort = "name"
@@ -26,8 +27,15 @@ struct ImagesListView: View {
                 scope: $scope
             ) {
                 ListSortMenu(options: filter.sortOptions, selection: $sort)
-                Button("Prune dangling") { store.pruneImages() }
-                    .disabled(store.busyIDs.contains("prune-images"))
+                Button("Prune dangling…") { store.planRemoval([.images], danglingImagesOnly: true) }
+                    .disabled(store.removalBusy)
+            }
+            Divider()
+            SelectionBar(selection: $selection, rows: filtered.map(\.id)) {
+                Button("Remove…") {
+                    store.removalPlan = .chosen(images: filtered.filter { selection.contains($0.id) }, among: store.containers)
+                }
+                .disabled(store.removalBusy)
             }
             Divider()
             imagesList
@@ -37,6 +45,7 @@ struct ImagesListView: View {
     private var imagesList: some View {
         List(filtered) { image in
             HStack(spacing: 12) {
+                SelectionBox(selection: $selection, rows: [image.id], name: image.repoTag)
                 ContainerAvatar(name: image.repoTag, running: true, imageRef: image.repoTag)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(image.repoTag).font(.system(.body, weight: .semibold))
@@ -88,6 +97,7 @@ struct ImagesListView: View {
                 Text("No images match").foregroundStyle(.secondary)
             }
         }
+        .removalPreview(store)
         .navigationTitle("Images")
         .safeAreaInset(edge: .bottom) {
             HStack {
@@ -119,6 +129,7 @@ struct VolumesListView: View {
     @ObservedObject var store: DashboardStore
     @State private var pendingRemoval: VolumeSummary?
     @State private var searchText = ""
+    @State private var selection = ListSelection()
     @AppStorage("dockz.list.volumes.scope") private var scope = "all"
     @AppStorage("dockz.list.volumes.sort") private var sort = "name"
 
@@ -139,8 +150,15 @@ struct VolumesListView: View {
                 scopes: filter.options(for: store.volumes, query: searchText),
                 scope: $scope
             ) {
-                Button("Prune unused") { store.pruneVolumes() }
-                    .disabled(store.busyIDs.contains("prune-volumes"))
+                Button("Prune unused…") { store.planRemoval([.volumes]) }
+                    .disabled(store.removalBusy)
+            }
+            Divider()
+            SelectionBar(selection: $selection, rows: filtered.map(\.id)) {
+                Button("Remove…") {
+                    store.removalPlan = .chosen(volumes: filtered.filter { selection.contains($0.id) }, among: store.containers)
+                }
+                .disabled(store.removalBusy)
             }
             Divider()
             volumesList
@@ -150,6 +168,7 @@ struct VolumesListView: View {
     private var volumesList: some View {
         List(filtered) { volume in
             HStack(spacing: 12) {
+                SelectionBox(selection: $selection, rows: [volume.id], name: volume.name)
                 Image(systemName: "externaldrive.fill")
                     .font(.title3)
                     .foregroundStyle(.orange.opacity(0.75))
@@ -194,6 +213,7 @@ struct VolumesListView: View {
                 Text("No volumes match").foregroundStyle(.secondary)
             }
         }
+        .removalPreview(store)
         .navigationTitle("Volumes")
     }
 }
