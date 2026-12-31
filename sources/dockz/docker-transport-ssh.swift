@@ -136,7 +136,8 @@ final class StderrCollector {
             guard let self else { return }
             self.lock.lock()
             self.buffer.append(chunk)
-            if self.buffer.count > 8192 { self.buffer = self.buffer.suffix(4096) }
+            // Not `= buffer.suffix(4096)`, which keeps the whole storage.
+            if self.buffer.count > 8192 { self.buffer.removeSubrange(self.buffer.startIndex..<(self.buffer.endIndex - 4096)) }
             self.lock.unlock()
         }
     }

@@ -29,6 +29,7 @@ enum TestRunner {
         restartReminder()
         portProblems()
         localPortProbe()
+        streamMemory()
         monitorParsing()
         advancedSettings()
         portBindAddresses()
