@@ -24,6 +24,8 @@ are taken from its section here.
 - Removing a network, a VM snapshot, a base image or the docker command asks first.
 
 ### Fixed
+- DockZ's memory use no longer grows the longer it runs: everything Docker had sent about engine
+  events stayed in memory.
 - Pruning networks no longer takes the networks of stopped containers, which could not start
   again without them.
 - One unanswered request to Docker no longer closes every published port for a few seconds.

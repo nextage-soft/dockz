@@ -14,6 +14,13 @@ final class ChunkedDecoder {
     private var buffer = Data()
     private(set) var isDone = false
 
+    /// Not `removeFirst`: on Data that only moves the start of the storage,
+    /// which then holds every byte the stream ever carried (/events runs as
+    /// long as the app, and grew about 1 MB an hour on an idle engine).
+    private func consume(_ count: Int) {
+        buffer.removeSubrange(buffer.startIndex..<buffer.index(buffer.startIndex, offsetBy: count))
+    }
+
     /// Feeds raw bytes from the wire and returns any decoded payload bytes.
     func feed(_ data: Data) -> Data {
         buffer.append(data)
@@ -31,11 +38,11 @@ final class ChunkedDecoder {
                 if buffer.isEmpty { return output }
                 let take = min(remaining, buffer.count)
                 output.append(buffer.prefix(take))
-                buffer.removeFirst(take)
+                consume(take)
                 phase = take == remaining ? .bodyCRLF : .body(remaining: remaining - take)
             case .bodyCRLF:
                 guard buffer.count >= 2 else { return output }
-                buffer.removeFirst(2)
+                consume(2)
                 phase = .sizeLine
             case .trailers:
                 isDone = true
